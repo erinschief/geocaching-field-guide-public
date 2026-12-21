@@ -678,7 +678,7 @@ function normStages(arr) {
     if (seen.has(id)) throw Error('Duplicate stage identifier: '+id); seen.add(id);
     return {...s,
     id, title: String(s.title || 'Stage ' + (i + 1)), note: String(s.note || ''), desc: String(s.desc || ''),
-    inputs: (Array.isArray(s.inputs) ? s.inputs : []).map(d => ({...d, id: String(d.id || d.L || d.letters || ''), l: String(d.l || d.label || ''), L: String(d.L || d.letters || '').toUpperCase(), date: !!d.date, num: !!d.num, kind: String(d.kind || (d.text ? 'text' : '')), ph: String(d.ph || '')})),
+    inputs: (Array.isArray(s.inputs) ? s.inputs : []).map(d => ({...d, id: String(d.id || d.L || d.letters || ''), l: String(d.l || d.label || ''), L: String(d.L || d.letters || '').toUpperCase(), date: !!d.date, num: !!d.num, kind: String(d.kind || (d.text ? 'text' : '')), ph: String(d.ph || '')})).map(withOps),
     choices: (Array.isArray(s.choices) ? s.choices : []).map((d, j) => ({id: String(d.id || 'c' + (j + 1)), label: String(d.label || d.answer || 'Option ' + (j + 1)), coords: String(d.coords || ''), note: String(d.note || '')})).filter(d => d.coords),
     N: String(s.N || ''), S: String(s.S || ''), W: String(s.W || ''), E: String(s.E || ''), coords: String(s.coords || ''),
     finalDetails: String(s.finalDetails || s.final_details || s.hide || s.hide_details || ''),
@@ -1059,6 +1059,36 @@ function checkersOf(c) {
             "A | num"   one variable holding a whole number (any length, may be negative or decimal)
    Formulas (N / S / W / E): letters = variables, "(…)" groups = arithmetic with + - * / % and nested ( ),
             anything else is copied literally.  e.g.  38.52.(A+B)(C*2)   or   N 38 52.(A+B+C)   */
+/* Arithmetic / text operations applied to one input before its value is used (the "calc:" line).
+   "47" with ops ["×2","+3"] gives 97. Stored on the input as def.ops; def.transform is derived from it. */
+const OP_SYM={add:'+',subtract:'-',multiply:'×',divide:'÷'};
+const OP_HELP='+3, -3, ×2, ÷2, digit sum, last 2, letters, alphabet or count e';
+function parseOp(src){
+  if(src&&typeof src==='object'){
+    const op=String(src.op||''),n=+src.value;
+    if(OP_SYM[op])return isFinite(n)&&!(op==='divide'&&n===0)?{op,value:n}:null;
+    if(op==='last')return {op,n:Math.max(1,Math.floor(+src.n||1))};
+    if(op==='count')return src.char?{op,char:String(src.char)[0]}:null;
+    return ['digitSum','letters','alphabet'].includes(op)?{op}:null;
+  }
+  const t=String(src??'').trim().replace(/\u2212/g,'-');
+  let m=t.match(/^([+\-×x÷\/*])\s*(-?(?:\d+(?:\.\d+)?|\.\d+))$/i);
+  if(m){const op={'+':'add','-':'subtract','×':'multiply','x':'multiply','*':'multiply','÷':'divide','/':'divide'}[m[1].toLowerCase()],value=parseFloat(m[2]);return op==='divide'&&value===0?null:{op,value};}
+  if(/^(?:digit ?sum|sum of digits)$/i.test(t))return {op:'digitSum'};
+  if(m=t.match(/^last(?:\s*(\d+))?(?:\s*digits?)?$/i))return {op:'last',n:Math.max(1,+m[1]||1)};
+  if(/^letters?(?: count)?$/i.test(t))return {op:'letters'};
+  if(/^alphabet(?: position)?$/i.test(t))return {op:'alphabet'};
+  if(m=t.match(/^count\s+(\S)$/i))return {op:'count',char:m[1]};
+  return null;
+}
+function formatOp(st){return OP_SYM[st.op]?OP_SYM[st.op]+fmtNum(st.value):st.op==='digitSum'?'digit sum':st.op==='last'?'last '+st.n:st.op==='count'?'count '+st.char:st.op;}
+function opsTransform(ops){return {kind:'pipeline',steps:ops.map(parseOp).filter(Boolean)};}
+function withOps(d){
+  if(!Array.isArray(d.ops))return d;
+  const steps=d.ops.map(parseOp).filter(Boolean);
+  if(!steps.length){const {transform,...rest}=d;return {...(d.transform?.kind==='pipeline'&&d.ops.length===0?rest:d),ops:[]};}
+  return {...d,ops:steps.map(formatOp),transform:{kind:'pipeline',steps}};
+}
 function rawCalculation(def,raw,M={}){
  if(raw&&typeof raw==='object'&&Object.hasOwn(raw,'legacy'))return {values:inputVals({...def,transform:null},raw.legacy),trace:'Previously saved calculated answer: '+raw.legacy+' (raw observation not recorded)'};
  const t=def.transform,parts=raw&&typeof raw==='object'?raw:{value:raw},v=String(parts.value??'').trim();let n=null,trace=[];
@@ -1081,9 +1111,9 @@ function rawCalculation(def,raw,M={}){
    else if(op==='alphabet')out=/^[A-Za-z]$/.test(String(current))?String(current).toUpperCase().charCodeAt(0)-64:/^\d+$/.test(String(current))?+current:null;
    else if(op==='digitDifference'&&/^\d{2}$/.test(String(current)))out=+current[0]-+current[1];
    else if(op==='yearDifference'&&/^\d{4}$/.test(String(current)))out=+current[0]+ +current[1]- +current[2]- +current[3];
-   else if(/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(String(current))) {const x=+current;out=op==='add'?x+step.value:op==='subtract'?x-step.value:op==='multiply'?x*step.value:op==='divide'&&step.value?x/step.value:null;}
+   else if(/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(String(current))) {const x=+current;out=op==='add'?x+step.value:op==='subtract'?x-step.value:op==='multiply'?x*step.value:op==='divide'&&step.value?x/step.value:null;if(out!=null)out=Math.round(out*1e6)/1e6;}
    if(out==null||out==='')return {values:{},trace:trace.join(' → ')+' → '+(op==='chooseDigit'?'choose which source digit (listing ambiguous)':'enter a valid '+op+' observation')};
-   current=out;const name=({digitSum:'sum of digits',chooseDigit:'selected digit',digitDifference:'first digit − second digit',yearDifference:'first + second − third − fourth',letters:'letter count',count:'count '+(step.char||''),last:'last '+(step.n||1)+' digit(s)'})[op]||op;trace.push(name+(step.position?' '+step.position:'')+(step.value!=null?' '+step.value:'')+' = '+out);
+   current=out;if(OP_SYM[op]){trace.push(OP_SYM[op]+fmtNum(step.value)+' = '+out);continue;}const name=({digitSum:'sum of digits',chooseDigit:'selected digit',digitDifference:'first digit − second digit',yearDifference:'first + second − third − fourth',letters:'letter count',count:'count '+(step.char||''),last:'last '+(step.n||1)+' digit(s)'})[op]||op;trace.push(name+(step.position?' '+step.position:'')+(step.value!=null?' '+step.value:'')+' = '+out);
   } n=Number(current);
  }
  if(n==null||!isFinite(n))return {values:{},trace:trace.join(' → ')+' — waiting for observations'};
@@ -1309,7 +1339,14 @@ function remapStageInputs(code, oldStages, newStages) {
       const source=sameStage.length===1?sameStage[0]:across.length===1?across[0]:null;
       const target=p.st[stage.id] || (p.st[stage.id]={in:{},done:false});target.in=target.in||{};
       const originalDef=(oldStages||[]).find(s=>s.id===stage.id)?.inputs?.[j];
-      const preserveValue=(value,prior)=>def.transform && !prior.transform && value!=null && typeof value!=='object'?{legacy:value}:value;
+      const preserveValue=(value,prior)=>{
+        if(def.transform && !prior.transform && value!=null && typeof value!=='object')return {legacy:value};
+        if(!def.transform && prior.transform && value && typeof value==='object'){  // calc removed: keep the calculated result as a plain answer
+          const r=rawCalculation(prior,value).values, out=(def.L||'').length>1?[...def.L].map(L=>r[L]).join(''):r[def.L];
+          return out==null||/undefined/.test(out)?'':String(out);
+        }
+        return value;
+      };
       if(originalDef && same(def,originalDef)){if(target.in[j]!==undefined)target.in[j]=preserveValue(target.in[j],originalDef);return;} // Includes intentional blank values.
       if(source)target.in[j]=preserveValue(source.value,source.def);
       else if(originalDef)delete target.in[j]; // Prior value remains in input_history.
@@ -1336,7 +1373,7 @@ function upgradeStageLayout(c) {
 /* stage text format:  "# Title", "note:", "in: Label | ABCD [| date|num|text] [| placeholder]", "choice: Answer | coordinates [| note]", "N:" "S:" "W:" "E:", "coords:", "final:", "checker:" */
 function stagesToText(stages, includeIds = true) {
   return (stages || []).map(s => ['# ' + s.title, includeIds && s.id && 'id: ' + s.id, s.note && 'note: ' + s.note.replace(/\n/g, ' '),
-    ...s.inputs.map(d => 'in: ' + [d.l, d.L].concat(d.kind === 'text' ? ['text', d.ph] : d.date ? ['date', d.ph] : d.num ? ['num', d.ph] : d.ph ? ['', d.ph] : []).join(' | ').replace(/( \| )+$/, '')),
+    ...s.inputs.flatMap(d => ['in: ' + [d.l, d.L].concat(d.kind === 'text' ? ['text', d.ph] : d.date ? ['date', d.ph] : d.num ? ['num', d.ph] : d.ph ? ['', d.ph] : []).join(' | ').replace(/( \| )+$/, '')].concat(d.ops?.length ? ['calc: ' + d.ops.join(', ')] : [])),
     ...(s.choices || []).map(d => 'choice: ' + [d.label, d.coords, d.note].filter(Boolean).join(' | ')),
     s.coords && 'coords: ' + s.coords, s.N && 'N: ' + s.N, s.S && 'S: ' + s.S, s.W && 'W: ' + s.W, s.E && 'E: ' + s.E,
     s.finalDetails && 'final: ' + s.finalDetails.replace(/\n/g, ' '), ...(s.checker || []).map(x => 'checker: ' + [x.label, x.url].join(' | '))].filter(Boolean).join('\n')).join('\n\n');
@@ -1348,12 +1385,18 @@ function textToStages(text, prev) {
     const t = line.trim(); if (!t) return;
     if (t[0] === '#') { cur = mk(t.replace(/^#+\s*/, '') || 'Stage'); out.push(cur); return; }
     if (!cur) { cur = mk('Stage 1'); out.push(cur); }
-    const m = t.match(/^(id|note|in|choice|coords|final|checker|N|S|W|E)\s*:\s*(.*)$/i); if (!m) return;
+    const m = t.match(/^(id|note|in|calc|choice|coords|final|checker|N|S|W|E)\s*:\s*(.*)$/i); if (!m) return;
     const k = m[1].toLowerCase(), v = m[2].trim();
     if (k === 'id') cur.id = safeImportId(v,'stage'); else if (k === 'note') cur.note = v; else if (k === 'coords') cur.coords = v; else if (k === 'final') cur.finalDetails = v;
     else if (k === 'checker') { const p = v.split('|').map(x => x.trim()); if (p.length === 1) cur.checker.push({label: /certitude/i.test(p[0]) ? 'Certitude' : 'Coordinate checker', url: p[0]}); else if (p[1]) cur.checker.push({label: p[0] || 'Coordinate checker', url: p[1]}); }
+    else if (k === 'calc') {
+      const last = cur.inputs.at(-1); if (!last) throw Error('Put a “calc:” line directly under the “in:” line it applies to.');
+      const steps = v.split(/[,;]/).map(x => x.trim()).filter(Boolean).map(x => { const st = parseOp(x); if (!st) throw Error('Unknown calculation step “' + x + '”. Use ' + OP_HELP + '.'); return st; });
+      if (steps.length && !last.L) throw Error('A calculation needs letters on its “in:” line (for example “in: Steps | A | num”).');
+      last.ops = steps.map(formatOp); if (steps.length) last.transform = {kind: 'pipeline', steps};
+    }
     else if (k === 'in') { const p = v.split('|').map(x => x.trim()); if (p[1] || (p[2] || '').toLowerCase() === 'text') { const f = (p[2] || '').toLowerCase();
-      cur.inputs.push({l: p[0], L: p[1].toUpperCase(), date: f === 'date', num: f === 'num', kind: f === 'text' ? 'text' : '', ph: p[3] || (['date', 'num', 'text'].includes(f) ? '' : p[2] || '')}); } }
+      cur.inputs.push({ops: [], l: p[0], L: p[1].toUpperCase(), date: f === 'date', num: f === 'num', kind: f === 'text' ? 'text' : '', ph: p[3] || (['date', 'num', 'text'].includes(f) ? '' : p[2] || '')}); } }
     else if (k === 'choice') { const p = v.split('|').map(x => x.trim()); if (p[0] && p[1]) cur.choices.push({id: 'c' + (cur.choices.length + 1), label: p[0], coords: p[1], note: p[2] || ''}); }
     else cur[k.toUpperCase()] = v;
   });
@@ -1367,7 +1410,11 @@ function textToStages(text, prev) {
     if(!old)return;
     const inputs=stage.inputs.map(def=>{
       const matches=old.inputs.filter(x=>def.L?x.L===def.L:!x.L&&x.l===def.l);
-      return matches.length===1?{...matches[0],...def}:def;
+      if(matches.length!==1)return def;
+      const merged={...matches[0],...def};
+      if(!def.ops?.length&&matches[0].ops?.length)delete merged.transform;  // calc line removed in the editor
+      else if(!def.ops?.length&&matches[0].transform)merged.transform=matches[0].transform;  // keep built-in transforms
+      return merged;
     });
     const choiceIds=new Set();
     const choices=stage.choices.map(choice=>{
@@ -2551,7 +2598,7 @@ function stageHTML(code, s, i, cur) {
     ${EDITMD[code + '|' + s.id] ? mdField(code, s.id, 'desc', s.desc || '', 4, 'Text') : (s.desc && !s.inputs.some(d=>d.l.trim()===s.desc.trim()) ? `<div class="desc md">${renderMd(s.desc)}</div>` : '')}
     ${(s.choices || []).length ? `<div class="choices">${s.choices.map(ch => `<label class="choice"><input type="radio" name="choice-${code}-${s.id}" data-schoice="${code}|${s.id}" value="${esc(ch.id)}" ${((st.in || {})._choice === ch.id) ? 'checked' : ''}><span><b>${esc(ch.label)}</b>${ch.note ? `<small>${esc(ch.note)}</small>` : ''}</span></label>`).join('')}</div>` : ''}
     ${i===0 && C(code).extra?.coords_corrected && (!s.coords || s.coords===C(code).coords) ? `<label>Original first-stage coordinates<input data-soriginal="${code}|${s.id}" value="${esc(st.original||'')}" placeholder="N … W … from original listing"></label>`:''}
-    ${s.inputs.length && !(isOwnerAnswerStage(C(code),s)) ? `<div class="grid">${s.inputs.map((d, j) => `<div><span class="sprompt" contenteditable="true" role="textbox" aria-label="Edit prompt for ${esc(d.L || 'field ' + (j + 1))}" data-slabel="${code}|${s.id}|${j}">${esc(d.l || ('Value of ' + d.L))}</span><input style="${['observations','derived'].includes(d.transform?.kind)?'display:none':''}" inputmode="${d.kind === 'text' || d.transform?.kind==='alphabet' ? 'text' : 'decimal'}" data-sin="${code}|${s.id}|${j}" aria-label="Answer for ${esc(d.L || d.l)}" placeholder="${esc(observationPlaceholder(d))}" value="${esc(typeof st.in?.[j]==='object'?(st.in[j]?.value??''):(st.in?.[j]??''))}">${d.transform?.kind==='observations'?d.transform.labels.map((label,k)=>`<label>${esc(label)}<input data-rawpart="${code}|${s.id}|${j}|${k}" placeholder="${esc(expectedInputPlaceholder({label,type:'number'}))}" value="${esc(st.in?.[j]?.[k]??'')}" inputmode="decimal"></label>`).join(''):''}${d.transform?.steps?.some(step=>step.op==='chooseDigit')?`<label>Which digit? (source is ambiguous)<select data-rawpart="${code}|${s.id}|${j}|position"><option value="">Choose if more than one digit</option>${[1,2].map(k=>`<option value="${k}" ${st.in?.[j]?.position==k?'selected':''}>Digit ${k}</option>`).join('')}</select></label>`:''}${d.transform?'<small class="calculation-hint">Calculated automatically</small>':''}${d.L?`<small data-derived="${code}|${s.id}|${j}"></small>`:''}</div>`).join('')}</div>` : ''}
+    ${s.inputs.length && !(isOwnerAnswerStage(C(code),s)) ? `<div class="grid">${s.inputs.map((d, j) => `<div><span class="sprompt" contenteditable="true" role="textbox" aria-label="Edit prompt for ${esc(d.L || 'field ' + (j + 1))}" data-slabel="${code}|${s.id}|${j}">${esc(d.l || ('Value of ' + d.L))}</span><input style="${['observations','derived'].includes(d.transform?.kind)?'display:none':''}" inputmode="${d.kind === 'text' || d.transform?.kind==='alphabet' || ['letters','count','alphabet'].includes(d.transform?.steps?.[0]?.op) ? 'text' : 'decimal'}" data-sin="${code}|${s.id}|${j}" aria-label="Answer for ${esc(d.L || d.l)}" placeholder="${esc(observationPlaceholder(d))}" value="${esc(typeof st.in?.[j]==='object'?(st.in[j]?.value??''):(st.in?.[j]??''))}">${d.transform?.kind==='observations'?d.transform.labels.map((label,k)=>`<label>${esc(label)}<input data-rawpart="${code}|${s.id}|${j}|${k}" placeholder="${esc(expectedInputPlaceholder({label,type:'number'}))}" value="${esc(st.in?.[j]?.[k]??'')}" inputmode="decimal"></label>`).join(''):''}${d.transform?.steps?.some(step=>step.op==='chooseDigit')?`<label>Which digit? (source is ambiguous)<select data-rawpart="${code}|${s.id}|${j}|position"><option value="">Choose if more than one digit</option>${[1,2].map(k=>`<option value="${k}" ${st.in?.[j]?.position==k?'selected':''}>Digit ${k}</option>`).join('')}</select></label>`:''}${d.ops?.length?`<small class="calculation-hint">Then ${esc(d.ops.join(', '))}</small>`:d.transform?'<small class="calculation-hint">Calculated automatically</small>':''}${d.L?`<small data-derived="${code}|${s.id}|${j}"></small>`:''}</div>`).join('')}</div>` : ''}
     ${s.offset?.base==='manual' ? `<label>Original posted coordinates (saved cache coordinates are corrected)<input data-sbase="${code}|${s.id}" value="${esc(st.base||'')}" placeholder="Enter original N … W … from listing"></label>` : ''}
     ${s.manual_coords ? `<label>Coordinates returned by checker / found on site<input data-sresolved="${code}|${s.id}" value="${esc(st.solved||'')}" placeholder="N 38° … W 077° …"></label>` : ''}
     <div id="seq-${code}-${s.id}"></div><div class="res" id="sres-${code}-${s.id}"></div>
@@ -2973,7 +3020,7 @@ function detailsModal(code) {
     <div class="btns" style="margin-top:12px"><button class="btn pri" data-act="savedetails" data-code="${code}">Save</button><button class="btn" data-act="closemodal">Cancel</button></div>`);
 }
 function stagesModal(code) {
-  openModal(`<h2>Edit stages</h2><div class="btns" style="margin-bottom:8px"><button class="btn sm" data-act="suggest" data-code="${code}">Suggest from description</button></div><p class="note" style="margin-top:0">One block per stage. <code># Title</code>, <code>note:</code>, <code>in: Label | ABCD</code> (add <code>| date</code> for M DD YYYY), <code>N:</code> and <code>W:</code> formulas (letters and <code>(A-B)</code> groups; coordinates like <code>38.52.957</code>) or <code>coords: N 38° 52.957 W 076° 58.664</code> for a fixed location.</p>
+  openModal(`<h2>Edit stages</h2><div class="btns" style="margin-bottom:8px"><button class="btn sm" data-act="suggest" data-code="${code}">Suggest from description</button></div><p class="note" style="margin-top:0">One block per stage. <code># Title</code>, <code>note:</code>, <code>in: Label | ABCD</code> (add <code>| date</code> for M DD YYYY; add a line <code>calc: ×2, +3</code> under it to apply math to the number entered first), <code>N:</code> and <code>W:</code> formulas (letters and <code>(A-B)</code> groups; coordinates like <code>38.52.957</code>) or <code>coords: N 38° 52.957 W 076° 58.664</code> for a fixed location.</p>
     <textarea id="stext" rows="14" class="dtext" style="white-space:pre">${esc(stagesToText(C(code).stages))}</textarea>
     <div class="btns" style="margin-top:12px"><button class="btn pri" data-act="savestages" data-code="${code}">Save</button><button class="btn" data-act="closemodal">Cancel</button></div>`);
 }
