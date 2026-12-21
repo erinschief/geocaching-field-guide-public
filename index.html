@@ -2106,7 +2106,7 @@ function mapSVG() {
       ? `<path d="M${x} ${y-r*1.2} L${x+r*1.2} ${y} L${x} ${y+r*1.2} L${x-r*1.2} ${y} Z" fill="${fill}" stroke="${col}" stroke-width="${2.4*k}" stroke-linejoin="round"/>`
       : `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${col}" stroke-width="${2.4*k}"/>`;
     const label = `${c.name} · ${c.code}${prog(c.code).logged ? ' · Complete' : inProgress ? ' · In progress' : ''}${memberships.length ? ' · '+memberships.map(listTitle).join(', ') : ''}`;
-    s += `<g data-act="mapmark" data-code="${c.code}" data-x="${x}" data-y="${y}" role="button" tabindex="0" aria-label="${esc(label)}" aria-pressed="${PLANFOCUS === c.code}" style="cursor:pointer"><title>${esc(label)}</title><circle cx="${x}" cy="${y}" r="${17*k}" fill="transparent"/>`;
+    s += `<g class="mk" data-act="mapmark" data-code="${c.code}" data-x="${x}" data-y="${y}" role="button" tabindex="0" aria-label="${esc(label)}" aria-pressed="${PLANFOCUS === c.code}" style="cursor:pointer"><title>${esc(label)}</title><circle cx="${x}" cy="${y}" r="${17*k}" fill="transparent"/>`;
     s += shape(t || prog(c.code).logged ? col : 'var(--card)');
     if (!t && inProgress) {
       const clip = 'map-half-' + markerIndex;
@@ -2122,6 +2122,15 @@ function mapSVG() {
   return s + '</svg>';
 }
 let LASTTAP = null, DZ_UNTIL = 0;
+/* Keep waypoint icons a constant on-screen size while the viewBox changes mid-gesture. */
+function rescaleMarkers(svg) {
+  const vbw = +svg.dataset.vbw, w = svg.viewBox.baseVal.width; if (!vbw || !w) return;
+  const s = w / vbw;
+  svg.querySelectorAll('.mk').forEach(g => {
+    const x = g.dataset.x, y = g.dataset.y;
+    if (Math.abs(s - 1) < 1e-3) g.removeAttribute('transform'); else g.setAttribute('transform', `translate(${x} ${y}) scale(${s}) translate(${-x} ${-y})`);
+  });
+}
 let MAP_MOVE_TIMER = null, MAP_WHEEL_TIMER = null, MAP_TILE_TIMER = null;
 function bindMapGestures() {
   const svg = document.getElementById('map'); if (!svg) return;
@@ -2157,7 +2166,7 @@ function bindMapGestures() {
     // Double-tap-and-hold: a second touch landing near the first tap arms one-finger zoom.
     const t = performance.now(), lt = LASTTAP;
     dz = null;
-    if (e.pointerType === 'touch' && !points.size && lt && t-lt.t < 350 && Math.hypot(e.clientX-lt.x, e.clientY-lt.y) < 40) { dz = {id: e.pointerId}; LASTTAP = null; }
+    if (e.pointerType === 'touch' && !points.size && lt && t-lt.t < 350 && Math.hypot(e.clientX-lt.x, e.clientY-lt.y) < 40) { dz = {id: e.pointerId, mark: !!e.target.closest('[data-act="mapmark"]')}; LASTTAP = null; }
     points.set(e.pointerId, {x:e.clientX, y:e.clientY});
     if (e.pointerType === 'touch' && points.size === 1 && !dz) tapDown = {t, x:e.clientX, y:e.clientY};
     if (points.size === 2) { MAPTAP = null; MAPMOVED = true; changed = true; svg.classList.add('panning'); }
@@ -2177,6 +2186,7 @@ function bindMapGestures() {
       const scale = Math.max(2 ** (startZoom-22), Math.min(2 ** (startZoom-3), 2 ** (-(mid.y-b.mid.y)/100)));
       const anchor = world(b.mid,b.matrix), v = b.vb;
       svg.setAttribute('viewBox', `${anchor.x+(v[0]-anchor.x)*scale} ${anchor.y+(v[1]-anchor.y)*scale} ${v[2]*scale} ${v[3]*scale}`);
+      rescaleMarkers(svg);
       return;
     }
     const dist = ps.length === 2 ? Math.hypot(ps[1].x-ps[0].x, ps[1].y-ps[0].y) : 0;
@@ -2185,10 +2195,22 @@ function bindMapGestures() {
     scale = Math.max(2 ** (startZoom-22), Math.min(2 ** (startZoom-3), scale));
     const anchor = world(b.mid,b.matrix), now = world(mid,b.matrix), v = b.vb;
     svg.setAttribute('viewBox', `${anchor.x+(v[0]-anchor.x)*scale-(now.x-anchor.x)*scale} ${anchor.y+(v[1]-anchor.y)*scale-(now.y-anchor.y)*scale} ${v[2]*scale} ${v[3]*scale}`);
+    rescaleMarkers(svg);
   }, {passive:false});
+  function zoomIn(cx, cy) {
+    const ctm = svg.getScreenCTM(); if (!ctm) return;
+    const v = view(), anchor = world({x: cx, y: cy}, ctm.inverse()), zoom = +svg.dataset.z + Math.log2(+svg.dataset.basew / v[2]);
+    const scale = 2 ** (zoom - Math.min(22, zoom + 1));
+    svg.setAttribute('viewBox', `${anchor.x+(v[0]-anchor.x)*scale} ${anchor.y+(v[1]-anchor.y)*scale} ${v[2]*scale} ${v[3]*scale}`);
+    clearTimeout(MAP_WHEEL_TIMER); MAPTAP = null; updatePlanCamera(); renderPlan();
+  }
   function finish(e) {
     if (!points.delete(e.pointerId)) return;
-    if (dz && dz.id === e.pointerId) { if (dz.moved) DZ_UNTIL = performance.now()+500; dz = null; }
+    if (dz && dz.id === e.pointerId) {
+      if (dz.moved) DZ_UNTIL = performance.now()+500;
+      else if (e.type === 'pointerup' && !changed && !dz.mark) { DZ_UNTIL = performance.now()+500; baseline = null; svg.classList.remove('panning'); dz = null; tapDown = null; zoomIn(e.clientX, e.clientY); return; }
+      dz = null;
+    }
     else if (e.type === 'pointerup' && e.pointerType === 'touch' && tapDown && !changed && !points.size && performance.now()-tapDown.t < 300) LASTTAP = tapDown;
     tapDown = null;
     if (points.size) rebase(); else { baseline = null; svg.classList.remove('panning'); commit(); }
@@ -2203,11 +2225,12 @@ function bindMapGestures() {
     const next = Math.max(3,Math.min(22,zoom - e.deltaY*(e.ctrlKey ? 0.01 : 0.003)));
     const scale = 2 ** (zoom-next);
     svg.setAttribute('viewBox', `${anchor.x+(v[0]-anchor.x)*scale} ${anchor.y+(v[1]-anchor.y)*scale} ${v[2]*scale} ${v[3]*scale}`);
+    rescaleMarkers(svg);
     updatePlanCamera();
     clearTimeout(MAP_WHEEL_TIMER);
     MAP_WHEEL_TIMER = setTimeout(() => { if (svg.isConnected && UI.tab === 'plan') renderPlan(); }, 120);
   }, {passive:false});
-  svg.addEventListener('dblclick', e => { e.preventDefault(); if(performance.now() < DZ_UNTIL)return; if(e.target.closest('[data-act="mapmark"]'))return; clearTimeout(MAP_WHEEL_TIMER); MAPTAP=null; PLANZOOM = 0; PLANPAN = {x:0,y:0}; renderPlan(); });
+  svg.addEventListener('dblclick', e => { e.preventDefault(); if (performance.now() < DZ_UNTIL) return; if (e.target.closest('[data-act="mapmark"]')) return; zoomIn(e.clientX, e.clientY); });
 }
 function routeMiles(codes) { const r = codes.map(cachePosition).filter(c => c && c.lat != null); let m = 0; for (let i = 1; i < r.length; i++) m += hav([r[i - 1].lat, r[i - 1].lon], [r[i].lat, r[i].lon]); return m; }
 function tripUndo(t,before,message){const id=t.id;toast(message,()=>{const trip=DB.trips.find(v=>v.id===id);if(!trip)return;trip.codes=before.filter(c=>C(c));save();render();toast('List change undone');});}
