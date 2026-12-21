@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Geocache Field Guide</title>
+  <rect width="512" height="512" fill="#eef3ee"/>
+  <g fill="none" stroke="#0e8a4e" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M96 176 192 144 320 176 416 144V380L320 412 192 380 96 412Z"/>
+    <path d="M192 144V380M320 176V412"/>
+    <path d="M256 340C256 340 196 272 196 222a60 60 0 0 1 120 0C316 272 256 340 256 340Z" fill="#eef3ee"/>
+    <circle cx="256" cy="222" r="20"/>
+  </g>
+</svg>

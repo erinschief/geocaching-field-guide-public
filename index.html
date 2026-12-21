@@ -3,6 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="theme-color" content="#0e8a4e">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Field Guide">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Geocache Field Guide</title>
 <style>
@@ -291,9 +297,12 @@ details.menu[open]>summary{color:var(--text)}
 .modal.vwm{background:#000}
 .vw{position:fixed;inset:0;display:flex;flex-direction:column;color:#fff;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
 .vwbar{display:flex;gap:10px;align-items:center;padding:10px 12px}.vwbar b{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.vwbar span{opacity:.7;font-size:13px}
+.vwbar .vwx{display:grid;place-items:center;width:44px;height:44px;margin:-6px -6px -6px 0;background:none;border:0;color:#fff;border-radius:50%;cursor:pointer}.vwbar .vwx:active{background:rgba(255,255,255,.18)}
 .vwstage{flex:1;position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;background:#111}
-.vwstage img{position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;-webkit-user-drag:none;pointer-events:none}
-.vwtools{display:flex;justify-content:space-between;order:2;padding:8px 12px 12px}.vwtools button{display:grid;place-items:center;min-width:48px;min-height:48px}.vwtools button[data-confirm]{background:#a62e25}
+.vwstage img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform-origin:50% 50%;-webkit-user-drag:none;pointer-events:none;will-change:transform}
+.vwstage img[hidden]{display:none}.vwmsg{position:absolute;inset:0;display:grid;place-items:center;color:#fff;padding:20px;text-align:center}.vwmsg[hidden]{display:none}
+.vwtools{display:flex;justify-content:space-between;order:2;padding:8px 12px 12px}.vwtools button{display:grid;place-items:center;min-width:48px;min-height:48px}
+.vwtools button.danger[data-confirm],.vwtools button.danger[data-confirm]:hover{background:#6b130d;border-color:#4a0d09;color:#fff}
 .vwtools button{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);color:#fff;border-radius:10px;padding:9px 9px;font:inherit;font-size:14px;cursor:pointer;min-width:38px}
 .vwtools button:disabled{opacity:.35}
 .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#16221b;color:#fff;border-radius:12px;padding:10px 14px;z-index:90;max-width:min(92vw,420px);font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
@@ -1817,128 +1826,202 @@ function hydrateImages(root) {
   },{rootMargin:'200px'});
   images.forEach(el=>THUMB_OBSERVER.observe(el));
 }
-/* ---- full-screen viewer: pinch / drag / wheel / double-tap / swipe down ---- */
-const VW = {code: null, i: 0, s: 1, s0: 1, tx: 0, ty: 0, nw: 0, nh: 0, arm: false};
+/* ---- full-screen viewer: swipe between images, pinch / double-tap zoom, rotate, swipe down to close ----
+   Gesture model and tuning follow the NewsBlur swipe reader's image viewer: max zoom 10x, double-tap toggles
+   fit <-> 3.5x, double-tap-and-drag zooms, horizontal swipes browse only at fit zoom (zoomed drags pan),
+   and a downward drag of 96px or more closes. */
+const VW = {code: null, i: 0, nw: 0, nh: 0, pose: {x: 0, y: 0, zoom: 1}, busy: false, seq: 0, nb: {}};
+const VWK = {tapWindow: 260, tapDistance: 40, drag: 9, maxZoom: 10, tapZoom: 3.5, zoomDrag: 120, gap: 24, dismiss: 96};
+const vwReduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const vwClamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const VW_ROTATE = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 3.5V9h-5.5"/></svg>';
+const VW_TRASH = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>';
 async function openViewer(code, i) {
-  const c = C(code), im = (c.images || [])[i]; if (!im) return;
+  const c = C(code); if (!(c.images || [])[i]) return;
   const m = $('#modal');
   if (!m.contains(document.activeElement)) MODAL_RETURN = document.activeElement;
-  Object.assign(VW, {code, i, arm: false, s: 1, s0: 1, tx: 0, ty: 0, nw: 0, nh: 0});
-  openModal(`<div class="vw" role="dialog" aria-modal="true" aria-label="Image viewer" tabindex="-1"><div class="vwbar"><b>${esc(c.name)}</b><span>${i + 1}/${c.images.length}</span><button class="btn sm" data-act="vclose">Close</button></div>
-    <div class="vwstage" id="vwstage"><img id="vwimg" alt="${esc(im.caption || im.name)}" draggable="false"></div>
-    <div class="vwtools"><button data-act="vfit" aria-label="Fit image" title="Fit image"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg></button><button class="danger" data-act="vdel" aria-label="Delete image" title="Delete image"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg></button></div>
-    </div>`, true);
+  Object.assign(VW, {code, i, nw: 0, nh: 0, pose: {x: 0, y: 0, zoom: 1}, busy: false, nb: {}});
+  openModal(`<div class="vw" role="dialog" aria-modal="true" aria-label="Image viewer" tabindex="-1"><div class="vwbar"><b>${esc(c.name)}</b><span id="vwcount"></span><button class="vwx" data-act="vclose" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="vwstage" id="vwstage"><img id="vwnb" alt="" draggable="false" hidden><img id="vwimg" alt="" draggable="false"><div class="empty vwmsg" id="vwmsg" hidden></div></div>
+    <div class="vwtools"><button data-act="vrot" id="vwrot" aria-label="Rotate image" title="Rotate image">${VW_ROTATE}</button><button class="danger" data-act="vdel" aria-label="Delete image" title="Delete image">${VW_TRASH}</button></div>
+  </div>`, true);
   m.classList.add('vwm');
   MODAL_ABORT = new AbortController();
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closeViewer(); } }, {signal: MODAL_ABORT.signal});
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); closeViewer(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); vwGo(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); vwGo(-1); }
+  }, {signal: MODAL_ABORT.signal});
   m.querySelector('.vw')?.focus({preventScroll: true});
   bindViewer();
-  const img = document.getElementById('vwimg'), url = await imgURL(im);
-  if (!img.isConnected || VW.code !== code || VW.i !== i) return;
-  if (!url) { document.getElementById('vwstage').innerHTML = '<div class="empty" style="color:#fff">This image isn’t on this device. Import a save that includes images, or attach it again.</div>'; return; }
-  img.onload = () => { if (!img.isConnected) return; VW.nw = img.naturalWidth; VW.nh = img.naturalHeight; img.style.width = VW.nw + 'px'; img.style.height = VW.nh + 'px'; vwFit(); };
-  img.onerror = () => { if (!img.isConnected) return; document.getElementById('vwstage').innerHTML = '<div class="empty" style="color:#fff">Couldn’t load this image.</div>'; };
-  img.src = url;
+  await vwShow(i);
 }
 function closeViewer() {
+  VW.seq++;
   closeModal();
   $('#modal').classList.remove('vwm');
   rerenderCard(VW.code);
 }
-function vwApply() { const img = document.getElementById('vwimg'); if (img) img.style.transform = `translate(${VW.tx}px,${VW.ty}px) scale(${VW.s})`; }
-function vwFit() {
-  const st = document.getElementById('vwstage'); if (!st || !VW.nw) return;
-  const cw = st.clientWidth, ch = st.clientHeight; VW.s0 = Math.min(cw / VW.nw, ch / VW.nh); VW.s = VW.s0;
-  VW.tx = (cw - VW.nw * VW.s) / 2; VW.ty = (ch - VW.nh * VW.s) / 2; vwApply();
+function vwGo(dir) { const t = VW.i + dir; if (!VW.busy && (C(VW.code)?.images || [])[t]) vwShow(t); }
+function vwApply(animate) {
+  const img = document.getElementById('vwimg'); if (!img) return;
+  const p = VW.pose;
+  img.style.transition = animate && !vwReduced() ? 'transform .2s cubic-bezier(.22,.7,.3,1)' : 'none';
+  img.style.transform = `translate(${p.x}px,${p.y}px) scale(${p.zoom})`;
 }
-function vwZoomAt(f, px, py) {
-  const ns = Math.max(VW.s0 * 0.9, Math.min(VW.s0 * 10, VW.s * f)), k = ns / VW.s;
-  VW.tx = px - (px - VW.tx) * k; VW.ty = py - (py - VW.ty) * k; VW.s = ns; vwApply();
+function vwLimit(zoom) {
+  const st = document.getElementById('vwstage'); if (!st || !VW.nw) return {x: 0, y: 0};
+  const W = st.clientWidth, H = st.clientHeight, f = Math.min(W / VW.nw, H / VW.nh);
+  return {x: Math.max(0, (VW.nw * f * zoom - W) / 2), y: Math.max(0, (VW.nh * f * zoom - H) / 2)};
+}
+function vwConstrain(p) { const l = vwLimit(p.zoom); return {zoom: p.zoom, x: vwClamp(p.x, -l.x, l.x), y: vwClamp(p.y, -l.y, l.y)}; }
+function vwZoomFrom(base, zoom, origin, dest = origin) {
+  const st = document.getElementById('vwstage'), cx = st.clientWidth / 2, cy = st.clientHeight / 2, k = zoom / base.zoom;
+  return vwConstrain({zoom, x: dest.x - cx - (origin.x - cx - base.x) * k, y: dest.y - cy - (origin.y - cy - base.y) * k});
+}
+function vwNeighbor(dir, dx) {
+  const nb = document.getElementById('vwnb'), st = document.getElementById('vwstage'), url = VW.nb[dir];
+  if (!nb || !url) return false;
+  if (nb.dataset.src !== url) { nb.dataset.src = url; nb.src = url; }
+  nb.hidden = false; nb.style.transition = 'none';
+  nb.style.transform = `translate(${dx + dir * (st.clientWidth + VWK.gap)}px,0)`;
+  return true;
+}
+function vwHideNeighbor() { const nb = document.getElementById('vwnb'); if (nb) { nb.hidden = true; nb.style.transition = 'none'; } }
+async function vwShow(i, handoff) {
+  const c = C(VW.code), im = (c?.images || [])[i], img = document.getElementById('vwimg'); if (!im || !img) return;
+  const seq = ++VW.seq, msg = document.getElementById('vwmsg');
+  VW.i = i; VW.nw = VW.nh = 0; VW.nb = {};
+  document.getElementById('vwcount').textContent = `${i + 1}/${c.images.length}`;
+  msg.hidden = true; img.hidden = false; img.alt = im.caption || im.name || '';
+  const url = await imgURL(im);
+  if (seq !== VW.seq || !img.isConnected) return;
+  const fail = text => { img.hidden = true; msg.textContent = text; msg.hidden = false; vwHideNeighbor(); };
+  if (!url) { VW.pose = {x: 0, y: 0, zoom: 1}; vwApply(false); return fail('This image isn’t on this device. Import a save that includes images, or attach it again.'); }
+  img.onerror = () => { if (seq === VW.seq) fail('Couldn’t load this image.'); };
+  img.onload = () => { if (seq === VW.seq) { VW.nw = img.naturalWidth; VW.nh = img.naturalHeight; } };
+  img.src = url;
+  if (handoff) { try { await img.decode(); } catch (_) {} if (seq !== VW.seq) return; }
+  VW.nw = img.naturalWidth || VW.nw; VW.nh = img.naturalHeight || VW.nh;
+  VW.pose = {x: 0, y: 0, zoom: 1}; vwApply(false); vwHideNeighbor();
+  for (const d of [-1, 1]) { const n = c.images[i + d]; if (n) imgURL(n).then(u => { if (seq === VW.seq && u) VW.nb[d] = u; }); }
+}
+async function vwRotate() {
+  if (VW.busy) return;
+  const c = C(VW.code), im = c?.images?.[VW.i], btn = document.getElementById('vwrot'); if (!im) return;
+  VW.busy = true; if (btn) btn.disabled = true;
+  try {
+    const blob = await imgGet(im.id);
+    if (!blob) { toast('This image isn’t stored on this device, so it can’t be rotated'); return; }
+    const bmp = await loadBitmap(blob), w0 = bmp.width, h0 = bmp.height, cv = document.createElement('canvas');
+    cv.width = h0; cv.height = w0;
+    const g = cv.getContext('2d'), png = /png/.test(blob.type);
+    if (!png) { g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); }
+    g.translate(cv.width, 0); g.rotate(Math.PI / 2);
+    try { g.drawImage(bmp, 0, 0); } finally { bmp.close?.(); }
+    const out = await new Promise(r => cv.toBlob(r, png ? 'image/png' : 'image/jpeg', 0.92));
+    if (!out) throw Error('rotate failed');
+    const img = document.getElementById('vwimg');
+    if (img && !vwReduced()) { img.style.transition = 'transform .2s ease'; img.style.transform += ' rotate(90deg)'; await new Promise(r => setTimeout(r, 200)); }
+    await imgPut(im.id, out);
+    EMBEDDED_PENDING.delete(im.id); if (DB.image_payloads) delete DB.image_payloads[im.id];
+    im.w = h0; im.h = w0; im.bytes = out.size; im.rotated = ((im.rotated || 0) + 90) % 360; im.modified = new Date().toISOString();
+    save();
+    if (document.getElementById('vwimg') && C(VW.code)?.images?.[VW.i] === im) await vwShow(VW.i);
+  } catch (e) { toast('Couldn’t rotate this image'); if (document.getElementById('vwimg')) vwShow(VW.i); }
+  finally { VW.busy = false; document.getElementById('vwrot') && (document.getElementById('vwrot').disabled = false); }
 }
 function bindViewer() {
-  const st = document.getElementById('vwstage'), points = new Map();
-  let pinchDistance = 0, press = null, lastTap = null;
-  const pos = e => { const r = st.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  const restoreSwipe = () => {
-    if (press?.direction !== 'down') return;
-    VW.ty = press.ty;
-    vwApply();
-  };
+  const st = document.getElementById('vwstage'), pointers = new Map();
+  let gesture = null, pinch = null, lastTap = null, animating = false;
+  const pos = e => { const r = st.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; };
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), mid = (a, b) => ({x: (a.x + b.x) / 2, y: (a.y + b.y) / 2});
+  const hasImages = () => (C(VW.code)?.images || []).length;
+  const snap = () => { VW.pose = {x: 0, y: 0, zoom: 1}; vwHideNeighbor(); vwApply(true); };
+  function finishBrowse(dir) {
+    const t = VW.i + dir, W = st.clientWidth, img = document.getElementById('vwimg'), nb = document.getElementById('vwnb');
+    if (vwReduced() || !nb || nb.hidden) { vwShow(t, true); return; }
+    animating = true; const tr = 'transform .2s cubic-bezier(.22,.7,.3,1)';
+    img.style.transition = nb.style.transition = tr;
+    img.style.transform = `translate(${-dir * (W + VWK.gap)}px,0)`; nb.style.transform = 'translate(0,0)';
+    setTimeout(() => { animating = false; if (st.isConnected) vwShow(t, true); }, 210);
+  }
+  function dismiss() {
+    const root = document.querySelector('.vw'), img = document.getElementById('vwimg');
+    gesture = null;
+    if (vwReduced() || !img) { closeViewer(); return; }
+    animating = true; img.style.transition = 'transform .2s ease, opacity .2s ease'; img.style.transform = `translate(0,${st.clientHeight}px)`; img.style.opacity = '0';
+    root?.style.setProperty('opacity', '0'); root && (root.style.transition = 'opacity .2s');
+    setTimeout(() => { animating = false; if (st.isConnected) closeViewer(); }, 210);
+  }
   st.addEventListener('pointerdown', e => {
-    if (e.button !== 0) return;
-    st.setPointerCapture(e.pointerId);
-    const [x, y] = pos(e);
-    points.set(e.pointerId, [x, y]);
-    pinchDistance = 0;
-    if (points.size > 1) {
-      restoreSwipe();
-      press = lastTap = null;
-      return;
+    if (e.button !== 0 || animating) return;
+    const at = pos(e);
+    const doubleTap = !!lastTap && performance.now() - lastTap.t < VWK.tapWindow && dist(lastTap, at) <= VWK.tapDistance;
+    lastTap = null; pointers.set(e.pointerId, at);
+    try { st.setPointerCapture(e.pointerId); } catch (_) {}
+    if (pointers.size >= 2) {
+      const [a, b] = pointers.values(); vwHideNeighbor();
+      if (VW.pose.zoom <= 1) { VW.pose = {x: 0, y: 0, zoom: 1}; vwApply(false); }
+      pinch = {origin: mid(a, b), d: Math.max(1, dist(a, b)), base: VW.pose}; gesture = null; return;
     }
-    press = {id: e.pointerId, x, y, ty: VW.ty, canDismiss: e.pointerType === 'touch' && VW.s <= VW.s0 * 1.02};
+    gesture = {id: e.pointerId, start: at, base: VW.pose, t: performance.now(), moved: false, doubleTap, mode: null};
   });
   st.addEventListener('pointermove', e => {
-    const previous = points.get(e.pointerId);
-    if (!previous) return;
-    const [x, y] = pos(e);
-    points.set(e.pointerId, [x, y]);
-    if (points.size === 1) {
-      if (press && !press.direction) {
-        const dx = x - press.x, dy = y - press.y;
-        if (Math.hypot(dx, dy) < 8) return;
-        press.direction = press.canDismiss && dy > Math.abs(dx) * 1.25 ? 'down' : 'pan';
-      }
-      if (press?.direction === 'down') {
-        VW.ty = press.ty + Math.max(0, y - press.y);
-      } else {
-        VW.tx += x - previous[0];
-        VW.ty += y - previous[1];
-      }
-      vwApply();
-    } else if (points.size === 2 && VW.nw) {
-      const [a, b] = points.values();
-      const distance = Math.hypot(a[0] - b[0], a[1] - b[1]);
-      if (pinchDistance && distance) vwZoomAt(distance / pinchDistance, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
-      pinchDistance = distance;
+    if (!pointers.has(e.pointerId)) return;
+    const at = pos(e); pointers.set(e.pointerId, at);
+    if (pinch && pointers.size >= 2 && VW.nw) {
+      const [a, b] = pointers.values();
+      VW.pose = vwZoomFrom(pinch.base, vwClamp(pinch.base.zoom * dist(a, b) / pinch.d, 1, VWK.maxZoom), pinch.origin, mid(a, b)); vwApply(false); return;
+    }
+    if (!gesture || gesture.id !== e.pointerId) return;
+    const dx = at.x - gesture.start.x, dy = at.y - gesture.start.y;
+    if (!gesture.moved && Math.hypot(dx, dy) > VWK.drag) {
+      gesture.moved = true;
+      if (!gesture.doubleTap && gesture.base.zoom <= 1.001) gesture.mode = hasImages() > 1 && Math.abs(dx) > Math.abs(dy) ? 'browse' : 'dismiss';
+      else gesture.mode = gesture.doubleTap ? 'zoomdrag' : 'pan';
+    }
+    if (!gesture.moved) return;
+    if (gesture.mode === 'zoomdrag') { VW.pose = vwZoomFrom(gesture.base, vwClamp(gesture.base.zoom * 2 ** (dy / VWK.zoomDrag), 1, VWK.maxZoom), gesture.start); vwApply(false); }
+    else if (gesture.mode === 'pan') { VW.pose = vwConstrain({...gesture.base, x: gesture.base.x + dx, y: gesture.base.y + dy}); vwApply(false); }
+    else if (gesture.mode === 'browse') {
+      const dir = dx < 0 ? 1 : -1, has = !!(C(VW.code).images || [])[VW.i + dir];
+      if (has && vwNeighbor(dir, dx)) VW.pose = {x: dx, y: 0, zoom: 1};
+      else { vwHideNeighbor(); VW.pose = {x: dx * 0.25, y: 0, zoom: 1}; }   // rubber band at the ends
+      vwApply(false);
+    } else if (gesture.mode === 'dismiss') {
+      VW.pose = {x: dx * 0.3, y: dy > 0 ? dy : dy * 0.2, zoom: 1}; vwApply(false);
+      document.getElementById('vwimg').style.opacity = String(vwClamp(1 - Math.max(0, dy) / (st.clientHeight * 0.8), 0.3, 1));
     }
   });
-  const finish = e => {
-    if (!points.delete(e.pointerId)) return;
-    if (dz && dz.id === e.pointerId) { if (dz.moved) DZ_UNTIL = performance.now()+500; dz = null; }
-    else if (e.type === 'pointerup' && e.pointerType === 'touch' && tapDown && !changed && !points.size && performance.now()-tapDown.t < 300) LASTTAP = tapDown;
-    tapDown = null;
-    pinchDistance = 0;
-    if (press?.id !== e.pointerId) return;
-    const [x, y] = pos(e), dx = x - press.x, dy = y - press.y;
-    if (e.type === 'pointerup' && press.direction === 'down' &&
-        dy >= Math.min(100, st.clientHeight * 0.2) && dy > Math.abs(dx) * 1.25) {
-      press = null;
-      // Let the browser finish the touch sequence before removing its target.
-      requestAnimationFrame(() => { if (st.isConnected) closeViewer(); });
+  function end(e, cancelled) {
+    if (!pointers.delete(e.pointerId)) return;
+    if (pinch) { pinch = null; gesture = null; if (VW.pose.zoom <= 1.02) snap(); return; }
+    const g = gesture; if (!g || g.id !== e.pointerId) return; gesture = null;
+    const at = pos(e), dx = at.x - g.start.x, dy = at.y - g.start.y;
+    const img = document.getElementById('vwimg'); if (img) img.style.opacity = '';
+    if (g.moved) {
+      if (g.mode === 'browse') {
+        const dir = dx < 0 ? 1 : -1, has = !!(C(VW.code).images || [])[VW.i + dir];
+        if (!cancelled && has && Math.abs(dx) >= Math.min(72, st.clientWidth * 0.2)) finishBrowse(dir); else snap();
+      } else if (g.mode === 'dismiss') {
+        if (!cancelled && dy >= VWK.dismiss && dy > Math.abs(dx)) dismiss(); else snap();
+      } else if (g.mode === 'zoomdrag' && VW.pose.zoom <= 1.02) snap();
       return;
     }
-    restoreSwipe();
-    if (e.type === 'pointerup' && !press.direction && Math.hypot(dx, dy) < 8 && VW.nw) {
-      if (lastTap && e.timeStamp - lastTap.time < 300 && Math.hypot(x - lastTap.x, y - lastTap.y) < 32) {
-        VW.s > VW.s0 * 1.2 ? vwFit() : vwZoomAt(2.5, x, y);
-        lastTap = null;
-      } else {
-        lastTap = {x, y, time: e.timeStamp};
-      }
-    } else {
-      lastTap = null;
+    if (!cancelled && performance.now() - g.t <= 500 && VW.nw) {
+      if (g.doubleTap) {
+        VW.pose = VW.pose.zoom > 1.01 ? {x: 0, y: 0, zoom: 1} : vwZoomFrom(VW.pose, VWK.tapZoom, at); vwApply(true);
+      } else lastTap = {x: at.x, y: at.y, t: performance.now()};
     }
-    press = null;
-  };
-  st.addEventListener('pointerup', finish);
-  st.addEventListener('pointercancel', finish);
-  st.addEventListener('lostpointercapture', finish);
+  }
+  st.addEventListener('pointerup', e => end(e, false));
+  st.addEventListener('pointercancel', e => end(e, true));
   st.addEventListener('wheel', e => {
-    e.preventDefault();
-    if (!VW.nw || points.size) return;
-    const [x, y] = pos(e);
-    vwZoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, x, y);
+    e.preventDefault(); if (!VW.nw || pointers.size) return;
+    VW.pose = vwZoomFrom(VW.pose, vwClamp(VW.pose.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 1, VWK.maxZoom), pos(e)); vwApply(false);
   }, {passive: false});
+  addEventListener('resize', () => { if (st.isConnected) { VW.pose = vwConstrain(VW.pose); vwApply(false); } }, {signal: MODAL_ABORT.signal});
 }
 
 /* ================= helpers: modal, copy, confetti ================= */
@@ -3001,11 +3084,11 @@ document.addEventListener('click', async e => {
   if (act === 'reopen') { PR(code).logged=false;delete SESSION[code];save();rerenderCard(code);renderDrawer();toast('Log status undone');return; }
   if (act === 'viewimg') { openViewer(code, +el.dataset.i); return; }
   if (act === 'vclose') { closeViewer(); return; }
-  if (act === 'vfit') { vwFit(); return; }
+  if (act === 'vrot') { vwRotate(); return; }
   if (act === 'vdel') {
     if (ARMED !== 'vdel') { showButtonConfirmation(el, () => { ARMED = 'vdel'; el.dataset.confirm='1'; el.setAttribute('aria-label','Confirm delete image'); el.title='Tap again to delete'; toast('Tap the delete icon again to delete this image'); }, () => { if (ARMED === 'vdel') ARMED = ''; if (el.isConnected) { delete el.dataset.confirm; el.setAttribute('aria-label','Delete image'); el.title='Delete image'; } }, 3000); return; }
     dismissButtonConfirmation(); const c = C(VW.code), im = c.images[VW.i]; c.images.splice(VW.i, 1); await imgDel(im.id); save();
-    if (c.images.length) openViewer(VW.code, Math.min(VW.i, c.images.length - 1)); else closeViewer(); return;
+    if (c.images.length) vwShow(Math.min(VW.i, c.images.length - 1)); else closeViewer(); return;
   }
   if (act === 'exp-dl' || act === 'exp-copy' || act === 'exp-all') {
     const scope = act === 'exp-all' ? 'all' : (g('expscope') || {value: 'all'}).value, withImg = act === 'exp-all' || !g('expimg') || g('expimg').checked;
