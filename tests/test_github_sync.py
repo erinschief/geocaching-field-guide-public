@@ -54,6 +54,10 @@ def main(browser, origin):
     data['ui']['cartoKey'] = 'carto_private_key_ok'
     page.goto(origin); page.evaluate('(d)=>localStorage.setItem("gfs2",JSON.stringify(d))', data); page.reload()
 
+    # 0. Settings section order: Sync -> Import (collapsed) -> Export (collapsed) -> Save health -> Save images offline -> What a cache needs
+    order = page.evaluate("[...document.querySelectorAll('#app > .panel')].map(e=>e.id || (e.textContent.includes('Save health')?'save-health':e.textContent.includes('Erase everything')?'erase':'other'))")
+    assert order[:6] == ['gh-sync', 'sec-import-panel', 'sec-export-panel', 'save-health', 'sec-offline-panel', 'sec-guide-panel'], order
+    assert page.evaluate("!document.getElementById('sec-import').open && !document.getElementById('sec-export').open")
     # 0. Nothing syncs automatically on load
     assert requests == [], requests
 
