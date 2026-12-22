@@ -1,28 +1,44 @@
-# Geocache Field Guide
+# Geocache Field Guide (Public)
 
-Public browser app for GitHub Pages. **index.html is the sole maintained HTML source for the app.** This repository contains application code and public assets only. Personal saves and image packs are imported locally in the browser and are not published here.
+Public browser app, listing scraper, and automated test suite for **Geocache Field Guide**.
 
-Enable GitHub Pages in Settings → Pages → Deploy from a branch → main → /(root).
+- **Live website:** https://erinschief.github.io/geocaching-field-guide-public/
+- **Application source:** [`index.html`](index.html) (sole maintained HTML file)
+- **Listing scraper:** [`gc_pull.py`](gc_pull.py) (Playwright scraper for geocaching.com listings)
+- **Home screen icon & PWA manifest:** [`icons/`](icons/) and [`manifest.webmanifest`](manifest.webmanifest)
+- **Performance & reliability notes:** [`PERFORMANCE-REVIEW.md`](PERFORMANCE-REVIEW.md)
 
-On first use, import your latest text save and image pack into the hosted site. Browser storage belongs to this site URL and browser/device. Normal HTML updates and refreshes preserve that storage. Keep exported backups; clearing browser data removes local saves. Reload the page to receive published updates.
+> **Privacy boundary:** This repository contains application code, public assets, and synthetic tests only. Personal saves, backups, photos, notes, API keys, and `geocaching_state.json` login sessions are never stored here—keep those in your private save repository (`geocaching-field-guide-private`) or local browser storage.
 
+## Hosting (GitHub Pages)
 
-See [PERFORMANCE-REVIEW.md](PERFORMANCE-REVIEW.md) for the performance and reliability fixes and their validation. There is no second maintained HTML copy. Make app changes here; private saves, photos, notes, image packs, and scraper workflows remain outside this public repository.
+GitHub Pages is served from `main` at `/` (root):
+`Settings → Pages → Deploy from a branch → main → /(root)`.
 
-## Planning on the map
+Browser storage (`localStorage` + IndexedDB) lives on your device under the `erinschief.github.io` origin and persists across normal page reloads and app updates.
 
-Plan starts with **All caches**, including completed caches and caches already in lists. **In progress** and **Not started** use the same automatic unlisted collections as the sidebar. Unstarted markers are hollow; in-progress markers have their left half filled. A list’s emoji appears over its cache’s colored shape. Completed map markers carry a green check badge at the lower right. Choose a list to show only that trip’s numbered route. **Not in a list** remains available below the map.
+## On-Demand Private GitHub Save Sync
 
-Tap a marker to select it, then use **View cache details** to open Field. Double-tapping the same marker opens that same view directly, or jumps to the cache within the selected trip. In the overview, **Add to list** is a dropdown selector for your existing lists. Cache titles open Field details; listed rows show their memberships and a Manage lists dropdown. Selecting a list adds or removes that membership and offers Undo. Completed rows show a green label and check badge. With a trip selected, **Move to top of list** keeps its confirmation step. Selected-list rows use the same type icons and text formatting as overview rows, with compact grabber spacing. Removing a cache with ✕ in the reorder rows requires two taps within four seconds and offers Undo. Tapping outside a pending list-removal, saved-cache-removal or move-to-top confirmation cancels it; the saved cache stays in your library. The map keeps a square frame for vertical, horizontal and clustered routes; its bounds expand along the longer route axis to keep every cache visible. The corner icon restores the tight initial map framing. The muted GC code follows the title; type and distance are separated by a dot. Progress and completion status always appear on a separate row beneath cache details and distance. The nearby refresh control is an icon at the top right.
+To sync saves between your laptop and phone without exposing any credentials in this public repository:
 
-Opening details from the overview creates a persistent **Single cache view**. Editing, logging, switching tabs and reloading keep that cache open. Choose a collection or list in the menu to return to its Field view. Changing the Plan filter also selects that list or the all-cache overview in Field.
+1. Use your private repository (`erinschief/geocaching-field-guide-private`).
+2. Create a **fine-grained Personal Access Token** on GitHub scoped to **only** that private repository with **Contents: Read and write**.
+3. Open the live site → **Sync (⇄)** → **Private GitHub save sync (on-demand)**, enter `erinschief/geocaching-field-guide-private`, branch `main`, save file path (e.g. `geocache-field-save.json`), and your token, then tap **Save connection**.
+4. Use **Pull from GitHub** and **Push to GitHub** whenever you want to sync. Nothing runs automatically, your token stays only in that browser's local storage (never exported or pushed), and pushes refuse to overwrite if the remote file changed since your last pull.
 
-## Map regressions
+## Listing Scraper (`gc_pull.py`)
 
-Run `python tests/test_plan_map.py` with Playwright and Chromium installed (`CHROMIUM_PATH` defaults to `/usr/bin/chromium`). The test uses synthetic caches and blocks external requests. It covers desktop/mobile selection, list filtering, progress markers, dropdown assignment, persistent single-cache details, route edits, confirmation expiry, Undo, dragging, map gestures and empty states. It never reads personal saves or image packs.
+`gc_pull.py` uses Playwright to pull geocaching.com listings into `geocache-field-save` v3 JSON with the same schema and processing guide embedded in `index.html`.
 
-Metro station alignment is checked with `python tests/test_metro_alignment.py` (also requires Pillow). All 16 checkbox centers are compared with reviewed station symbols in the embedded map at desktop/mobile sizes, after zooming, panning, completion badges and resizing.
+- Your geocaching.com login session is saved locally to `geocaching_state.json` (git-ignored) and is never committed.
+- Run `python3 gc_pull.py --signin` to create/refresh your local session, then `python3 gc_pull.py GC12345 ...` to pull caches.
 
-Marking a stage complete closes it and opens the sequential next stage below the sticky header after the completion animation. The final stage closes without jumping elsewhere. These disclosure states persist on reload. Metro station stages advance to the next remaining station in listing order. Run `python tests/test_stage_completion.py` to check completion guards, sequential scrolling, reopening, final-stage completion, persistence and Metro transitions at mobile and desktop sizes.
+## Tests
 
-Each Metro station has a **Choose photo** picker that attaches images from your photo library (take the shot with your phone’s camera app first). It never forces the camera open. Attached photos appear as thumbnails in that station, mark it complete, and are included in image pack and full backup exports. Run `python tests/test_metro_photos.py` to check the picker, thumbnails and saved station images.
+Run the full synthetic test suite (requires Playwright, Chromium, and Pillow; `CHROMIUM_PATH` defaults to `/usr/bin/chromium`):
+
+```bash
+for test in tests/test_*.py; do python3 "$test" || exit 1; done
+```
+
+Tests cover map planning, double-tap zoom and constant-size waypoint icons, image viewer gestures and persisted rotation, home screen icon/manifest, per-input calculator operations (`calc:`/`ops`), unified v3 stages/questions and lossless v2→v3 migration, prompt/schema sync between `index.html` and `gc_pull.py`, on-demand GitHub sync (mocked API), Metro alignment/photos, stage completion, and general reliability.

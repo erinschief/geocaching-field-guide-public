@@ -27,7 +27,7 @@ assert 'questions' in html_schema['stages'] and 'no_location' in html_schema['st
 assert 'ops' in html_schema['stageInputs']
 
 # Cross-check against gc_pull.py when available in /tmp/gfg or sibling directory
-for candidate in (Path('/tmp/gfg/gc_pull.py'), ROOT.parent / 'geocaching-field-guide' / 'gc_pull.py'):
+for candidate in (ROOT / 'gc_pull.py',):
     if candidate.is_file():
         tree = ast.parse(candidate.read_text(encoding='utf-8'))
         vals = {}
@@ -40,4 +40,4 @@ for candidate in (Path('/tmp/gfg/gc_pull.py'), ROOT.parent / 'geocaching-field-g
         print(f'prompt sync OK (matched {candidate})')
         break
 else:
-    print('prompt sync OK (index.html only; gc_pull.py not checked out locally)')
+    raise AssertionError('gc_pull.py not found in repository root')
