@@ -254,7 +254,7 @@ input[type=file]{font-size:14px;margin:6px 0;max-width:100%}
 select{font:inherit;font-size:16px;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);max-width:100%}
 .drawer{position:fixed;inset:0;z-index:50;pointer-events:none}.drawer.open{pointer-events:auto}
 .dback{position:absolute;inset:0;background:rgba(0,0,0,.42);opacity:0;transition:opacity .2s}.drawer.open .dback{opacity:1}
-.dpanel{position:absolute;left:0;top:0;bottom:0;width:min(86vw,360px);background:var(--card);color:var(--text);padding:calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));overflow:auto;transform:translateX(-102%);transition:transform .22s;box-shadow:6px 0 30px rgba(0,0,0,.3)}
+.dpanel{position:absolute;left:0;top:0;bottom:0;width:min(86vw,360px);display:flex;flex-direction:column;background:var(--card);color:var(--text);padding:calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));overflow:auto;transform:translateX(-102%);transition:transform .22s;box-shadow:6px 0 30px rgba(0,0,0,.3)}.dsearch{margin:8px 0 6px}.dsearch input{width:100%}.dfoot{margin-top:auto;padding-top:14px;border-top:1px solid var(--line)}
 .drawer.open .dpanel{transform:none}
 .dhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:18px}
 .drawer h4{margin:14px 0 6px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
@@ -3021,12 +3021,50 @@ function refreshHeader() {
 let DRAWER = false, PENDING_IMPORT = '';
 const DAY = 86400000;
 const EMOJI_PICKS = ['🗺️', '🏛️', '🌳', '🪦', '🏙️', '🥾', '🚗', '🚲', '🌊', '⛰️', '🧩', '🌅', '🔦', '⭐'];
+let DRAWER_QUERY = '';
+function drawerSearchHTML(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return '';
+  const hits = Object.values(DB.caches)
+    .filter(c => c.code.toLowerCase().includes(q) || (c.name || '').toLowerCase().includes(q))
+    .sort((a, b) => {
+      const ac = a.code.toLowerCase().startsWith(q) ? 0 : 1, bc = b.code.toLowerCase().startsWith(q) ? 0 : 1;
+      return ac - bc || (a.name || a.code).localeCompare(b.name || b.code);
+    });
+  if (!hits.length) return '<div class="note">No matching caches.</div>';
+  const shown = hits.slice(0, 12);
+  return shown.map(c => `<button class="drow" data-act="drawer-open" data-code="${esc(c.code)}"><span class="de" style="color:${typeColor(c.type)}">●</span><span class="dn"><b>${esc(c.name || c.code)}</b><small>${esc(c.code)} · ${esc(c.type || 'Cache')}${prog(c.code).logged ? ' · Logged' : ''}</small></span></button>`).join('')
+    + (hits.length > shown.length ? `<div class="note">Showing ${shown.length} of ${hits.length} matches — keep typing to narrow.</div>` : '');
+}
 function backupBanner() {
-  if (!Object.keys(DB.caches).length) return '';
-  const lastBackup = Math.max(UI.lastExport || 0, UI.lastTextExport || 0);
+  const cfg = ghConfig(), connected = !!(cfg.repo && cfg.token);
+  const syncTs = cfg.lastSync ? (Date.parse(cfg.lastSync) || 0) : 0;
+  const lastBackup = Math.max(UI.lastExport || 0, UI.lastTextExport || 0, syncTs);
+  const lastLabel = syncTs && syncTs >= Math.max(UI.lastExport || 0, UI.lastTextExport || 0)
+    ? `Last synced: ${new Date(syncTs).toLocaleString()}${cfg.lastSha ? ' · ' + cfg.lastSha.slice(0, 7) : ''}`
+    : lastBackup ? `Last save: ${new Date(lastBackup).toLocaleString()}` : 'No save yet';
+  if (connected) {
+    return `<div class="dfoot" id="drawer-sync">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><h4 style="margin:0">Sync connected</h4><button class="btn sm" data-act="tab" data-tab="data">Settings</button></div>
+      <div class="btns" style="margin-top:8px">
+        <button class="btn sm pri" data-act="gh-pull">Pull</button>
+        <button class="btn sm pri" data-act="gh-push">Push</button>
+      </div>
+      <div id="dgh-status" class="note" role="status" style="margin-bottom:0">${esc(lastLabel)}</div>
+    </div>`;
+  }
+  const hasCaches = Object.keys(DB.caches).length > 0;
   const age = lastBackup ? Math.floor((Date.now() - lastBackup) / DAY) : null;
-  if (age != null && age < 7) return '';
-  return `<div class="warnbox">${age == null ? 'No backup yet' : `Last backup ${age} days ago`}. Saved data lives in this browser only. <button class="btn sm" data-act="exp-all">Export everything</button></div>`;
+  const warn = hasCaches && (age == null || age >= 7)
+    ? `<div class="warnbox" style="margin:0 0 8px">${age == null ? 'No backup yet' : `Last backup ${age} days ago`}. Saved data lives in this browser only.</div>` : '';
+  return `<div class="dfoot" id="drawer-sync">
+    ${warn}
+    <div class="btns">
+      <button class="btn sm pri" data-act="tab" data-tab="data">Set up sync / import</button>
+      ${hasCaches ? '<button class="btn sm" data-act="exp-all">Export</button>' : ''}
+    </div>
+    <div id="dgh-status" class="note" role="status" style="margin-bottom:0">${esc(lastLabel)}</div>
+  </div>`;
 }
 function renderDrawer() {
   const d = $('#drawer'); d.classList.toggle('open', DRAWER); if (!DRAWER) return;
@@ -3036,7 +3074,10 @@ function renderDrawer() {
   const col = (k, e, label, sub) => `<button class="drow ${cur(k)}" data-act="scope" data-k="${k}" data-go="1"><span class="de">${e}</span><span class="dn"><b>${label}</b><small>${sub}</small></span></button>`;
   d.innerHTML = `<div class="dback" data-act="drawer"></div><div class="dpanel">
     <div class="dhead"><b>Field guide</b><button class="btn sm" data-act="drawer">Close</button></div>
-    ${backupBanner()}
+    <div class="dsearch">
+      <input type="search" id="dsearch" value="${esc(DRAWER_QUERY)}" placeholder="Search title or GC code…" aria-label="Search caches by title or GC code" autocomplete="off" spellcheck="false">
+      <div id="dsearch-results">${drawerSearchHTML(DRAWER_QUERY)}</div>
+    </div>
     <h4>Lists</h4>
     ${DB.trips.map(t => `<div class="dtrip"><button class="drow ${cur('trip', t.id)}" data-act="scope" data-k="trip" data-id="${t.id}" data-go="1"><span class="de">${esc(t.emoji || '🗺️')}</span><span class="dn"><b>${esc(t.name)}</b><small>${t.codes.filter(c => prog(c).logged).length}/${t.codes.length} logged</small></span></button><button class="btn sm" data-act="tripedit" data-id="${t.id}">Edit</button></div>`).join('') || '<div class="note">No lists yet.</div>'}
     <button class="btn sm" data-act="newtrip" style="margin-top:2px">+ New list</button>
@@ -3044,7 +3085,7 @@ function renderDrawer() {
     ${col('inprog', '▶️', 'In progress', `${nIn} started, not logged`)}
     ${col('unstarted', '📥', 'Not started', `${nNew} waiting`)}
     ${nLog ? col('logged', '✅', 'Logged', `${nLog} done`) : ''}
-    <div class="btns" style="margin-top:14px"><button class="btn sm" data-act="tab" data-tab="data">Import / export</button></div>
+    ${backupBanner()}
   </div>`;
 }
 const SAMPLE = `{
@@ -3166,7 +3207,7 @@ CACHE DETAILS TO CONVERT (paste below this line)
 const GH_KEY = KEY + ':gh';
 let GH_BUSY = false;
 function ghConfig() {
-  const def = {repo: '', branch: 'main', path: 'geocache-field-save.json', token: '', lastSha: '', lastSync: ''};
+  const def = {repo: '', branch: 'main', path: 'geocache-field-save.json', token: '', lastSha: '', lastSync: '', mergeOnPull: false};
   try { return Object.assign(def, JSON.parse(localStorage.getItem(GH_KEY) || 'null') || {}); } catch (_) { return def; }
 }
 function ghSaveConfig(cfg) { try { localStorage.setItem(GH_KEY, JSON.stringify(cfg)); return true; } catch (_) { return false; } }
@@ -3198,8 +3239,10 @@ function ghContentURL(cfg, withRef) {
   return `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}${withRef ? '?ref=' + encodeURIComponent(cfg.branch.trim()) : ''}`;
 }
 function ghSetStatus(msg, cls = 'note') {
-  const el = document.getElementById('gh-status');
-  if (el) { el.className = cls; el.textContent = msg; }
+  for (const id of ['gh-status', 'dgh-status']) {
+    const el = document.getElementById(id);
+    if (el) { el.className = cls; el.textContent = msg; }
+  }
 }
 async function ghFetchMeta(cfg) {
   const res = await fetch(ghContentURL(cfg, true), {headers: ghHeaders(cfg.token)});
@@ -3226,12 +3269,13 @@ async function ghPull() {
     }
     if (!b64) throw Error('Remote file was empty.');
     const text = base64ToUtf8(b64);
-    const r = await importSave(text, {mode: 'merge', dest: 'file'});
+    const pullMode = cfg.mergeOnPull ? 'merge' : 'replace';
+    const r = await importSave(text, {mode: pullMode, dest: 'file'});
     if (!r.ok) { ghSetStatus('Pull failed: ' + r.msg, 'note warn'); return; }
     cfg.lastSha = meta.sha; cfg.lastSync = new Date().toISOString(); ghSaveConfig(cfg);
     render();
     const pending = (DB.conflicts || []).filter(c => !c.resolved).length;
-    ghSetStatus(`Pulled (${meta.sha.slice(0, 7)}): ${r.msg}` + (pending ? ` · ${pending} conflict(s) to review below.` : ''), 'note okm');
+    ghSetStatus(`Pulled (${pullMode === 'replace' ? 'replaced local' : 'merged'}, ${meta.sha.slice(0, 7)}): ${r.msg}` + (pending ? ` · ${pending} conflict(s) to review below.` : ''), 'note okm');
   } catch (e) {
     ghSetStatus('Pull failed: ' + e.message, 'note warn');
   } finally { GH_BUSY = false; }
@@ -3296,7 +3340,7 @@ async function ghDetectRepo(autoSave = false) {
       if (pickWrap) pickWrap.innerHTML = '';
       if (autoSave) {
         const prev = ghConfig();
-        const next = {repo: r.full_name, branch: (document.getElementById('gh-branch')?.value || r.default_branch || 'main').trim() || 'main', path: (document.getElementById('gh-path')?.value || 'geocache-field-save.json').trim() || 'geocache-field-save.json', token, lastSha: prev.repo === r.full_name ? prev.lastSha : '', lastSync: prev.repo === r.full_name ? prev.lastSync : ''};
+        const next = {repo: r.full_name, branch: (document.getElementById('gh-branch')?.value || r.default_branch || 'main').trim() || 'main', path: (document.getElementById('gh-path')?.value || 'geocache-field-save.json').trim() || 'geocache-field-save.json', token, lastSha: prev.repo === r.full_name ? prev.lastSha : '', lastSync: prev.repo === r.full_name ? prev.lastSync : '', mergeOnPull: !!prev.mergeOnPull};
         ghSaveConfig(next); render();
         ghSetStatus(`Detected ${r.full_name} (${next.branch}) and saved connection to this browser only.`, 'note okm');
       } else {
@@ -3347,6 +3391,7 @@ function ghSyncHTML() {
         <button class="btn pri" data-act="gh-pull">Pull from GitHub</button>
         <button class="btn pri" data-act="gh-push">Push to GitHub</button>
       </div>
+      <label class="chk" style="margin-top:6px"><input type="checkbox" id="gh-merge-pull" ${cfg.mergeOnPull ? 'checked' : ''}> Merge with local save on pull (unchecked = replace local)</label>
       <div id="gh-status" class="note" role="status">${statusText}</div>
       <details id="gh-settings" style="margin-top:6px"><summary>Connection settings &amp; setup instructions</summary>${form}</details>
     </div>`;
@@ -3474,7 +3519,8 @@ document.addEventListener('click', async e => {
   if (el?.dataset.act !== 'mapmark') MAPTAP = null;
   if (!el) return;
   const act = el.dataset.act, code = el.dataset.code, g = id => document.getElementById(id);
-  if (act === 'drawer') { DRAWER = !DRAWER; renderDrawer(); return; }
+  if (act === 'drawer') { DRAWER = !DRAWER; if (!DRAWER) DRAWER_QUERY = ''; renderDrawer(); return; }
+  if (act === 'drawer-open') { UI.tab = 'field'; UI.fieldCache = code; DRAWER = false; DRAWER_QUERY = ''; save(); render(); window.scrollTo(0, 0); return; }
   if (act === 'tab') { UI.tab = el.dataset.tab; DRAWER = false; save(); render(); if (UI.tab === 'plan') refreshMapLocation(); window.scrollTo(0, 0); return; }
   if (act === 'scope') { UI.fieldCache = null; UI.scope = {k: el.dataset.k, id: el.dataset.id || null}; if (el.dataset.k === 'trip') UI.planTrip = el.dataset.id; if (el.dataset.go) UI.tab = 'field'; DRAWER = false; save(); render(); window.scrollTo(0, 0); return; }
   if (act === 'jump') { const n = g('card-' + code); if (n && n.scrollIntoView) n.scrollIntoView({behavior: 'smooth', block: 'start'}); return; }
@@ -3557,7 +3603,7 @@ document.addEventListener('click', async e => {
     const prev = ghConfig();
     const repo = (g('gh-repo')?.value || '').trim(), token = (g('gh-token')?.value || '').trim();
     if (!repo && token) { ghDetectRepo(true); return; }
-    const next = {repo, branch: (g('gh-branch')?.value || 'main').trim() || 'main', path: (g('gh-path')?.value || 'geocache-field-save.json').trim() || 'geocache-field-save.json', token, lastSha: prev.lastSha, lastSync: prev.lastSync};
+    const next = {repo, branch: (g('gh-branch')?.value || 'main').trim() || 'main', path: (g('gh-path')?.value || 'geocache-field-save.json').trim() || 'geocache-field-save.json', token, lastSha: prev.lastSha, lastSync: prev.lastSync, mergeOnPull: !!prev.mergeOnPull};
     if (next.repo !== prev.repo || next.branch !== prev.branch || next.path !== prev.path) { next.lastSha = ''; next.lastSync = ''; }
     const bad = ghValidate(next); if (bad) { ghSetStatus(bad, 'note warn'); return; }
     ghSaveConfig(next); render(); ghSetStatus('GitHub connection saved to this browser only.', 'note okm'); return;
@@ -3672,6 +3718,7 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('input', e => {
   const t = e.target, d = t.dataset;
+  if (t.id === 'dsearch') { DRAWER_QUERY = t.value; const box = document.getElementById('dsearch-results'); if (box) box.innerHTML = drawerSearchHTML(DRAWER_QUERY); return; }
   if (d.mdf) { const [c, sid, f] = d.mdf.split('|'); if (sid === '_') { PR(c).notes = t.value; t.previousElementSibling.innerHTML = mdMarkup(t.value); autogrow(t); scheduleSave(); return; } const st = C(c).stages.find(x => x.id === sid); if (st) { st[f] = f === 'note' ? t.value.replace(/\n/g, ' ') : t.value; if (f === 'note' && t.value !== st[f]) t.value = st[f]; t.previousElementSibling.innerHTML = mdMarkup(t.value); autogrow(t); scheduleSave(); } return; }
   if (d.ans) { const [c, q] = d.ans.split('|'); PR(c).ans[q] = t.value; autogrow(t); scheduleSave(); refreshCard(c); const h = findQuestion(c, q); if (h?.stage) updateStageCompletion(c, h.stage.id); return; }
   if (d.qprompt) { const [c, q] = d.qprompt.split('|'), qq = findQuestion(c, q)?.q; if (qq) { qq.prompt = t.value; const qt = t.closest('.task').querySelector('.qt'); if (qt && !qq.title) qt.textContent = t.value || 'Photo task'; scheduleSave(); refreshCard(c); } return; }
@@ -3737,6 +3784,7 @@ document.addEventListener('change', async e => {
     PLANFOCUS = null; TOP_CONFIRM = null; ARMED = ''; PLANZOOM = 0; PLANPAN = {x: 0, y: 0}; save(); render(); return;
   }
   if (t.id === 'mapprov') { UI.mapProvider = t.value; PLANZOOM = 0; PLANPAN = {x: 0, y: 0}; save(); render(); return; }
+  if (t.id === 'gh-merge-pull') { const cfg = ghConfig(); cfg.mergeOnPull = !!t.checked; ghSaveConfig(cfg); return; }
   if (t.id === 'gh-repo-pick' && t.value) { const [r, br] = t.value.split('|'); const gr=document.getElementById('gh-repo'),gb=document.getElementById('gh-branch'); if (gr) gr.value = r; if (gb) gb.value = br || 'main'; return; }
   if (t.id === 'cartokey') { UI.cartoKey = t.value.trim(); save(); render(); return; }
   if (t.id === 'impdest') { UI.importDest = t.value; save(); const n = document.querySelector('.newlist'); if (n) n.hidden = t.value !== 'new'; return; }
