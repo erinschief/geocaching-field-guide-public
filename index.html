@@ -907,19 +907,47 @@ async function importSave(text, o) {
   save();
   return {ok: true, msg: `Added ${added.length}, updated ${updated.length}` + (skipped ? `, skipped ${skipped}` : '') + (nImg ? ` · ${nImg} image${nImg > 1 ? 's' : ''} stored` : '') + (temporaryImages?` · ${temporaryImages} images temporary; export before closing`:'') + ` · library now ${Object.keys(DB.caches).length} caches · Field is showing “${scopeName()}”`};
 }
+const SAVE_SCHEMA = {"questions": ["id", "n", "title", "prompt", "location", "context", "instructions", "type", "options", "answerFields", "unit", "send"], "questionTypes": ["text", "textarea", "number", "choice", "confirmation", "image"], "stages": ["id", "title", "note", "desc", "no_location", "inputs", "questions", "choices", "N", "S", "W", "E", "coords", "offset", "checks", "manual_coords", "finalDetails", "checker"], "stageInputs": ["id", "l", "L", "kind", "num", "date", "ph", "ops", "transform"], "waypoints": ["id", "prefix", "name", "type", "code", "coords", "lat", "lon", "note", "stage"], "progress": ["ans", "notes", "st", "solved", "use_saved_final"], "stageProgress": ["in", "done", "base", "original", "solved"], "cacheExtras": ["personal_note", "links", "images", "hint", "checker"]};
 const MODEL_PROCESSING_GUIDE = {
-  purpose: 'Turn scraped facts into a complete, field-ready Geocache Field Guide save while preserving all caches, lists, progress, answers, personal notes, images and settings.',
-  rules: [
-    'Preserve full descriptions and source facts. Never invent missing cache details or coordinates.',
-    'Create stable question ids and complete prompts with the location, object, action, subparts, examples, units and ambiguity-resolving details so the full description is rarely needed.',
-    'Use question type image for required photo tasks. Its exported answer is: Photo will be attached to log!',
-    'Keep two areas separate: stages are the steps you solve to reach the final location (inputs, formulas, checkers); questions are only what must be answered/sent at the end (EarthCache or owner-verification questions, final photos). Never put the same item in both.',
-    'Convert each Multi or Puzzle step into an interactive stage. Use descriptive input labels rather than Value of A, preserve formulas exactly, and mark the last calculated coordinates as the final location.',
-    'Put each variable input on the stage where the observation is made. Earlier-stage variables are automatically available to later formulas; do not duplicate every input on the final stage.',
-    'Associate waypoints with stable stage ids using waypoint.stage. Keep notes and unknown waypoint fields even if coordinates are unavailable; preserve raw observations, transformations, offset bases, checker results and stage progress.',
-    'Put final-container or hide information in finalDetails and attach checker links to the applicable stage.',
-    'Keep premium notes in personal_note and retain unknown fields rather than discarding them.',
-    'Return valid geocache-field-save version 2 JSON and retain schema and model_processing_guide.'
+  "purpose": "Turn scraped facts into a complete, field-ready Geocache Field Guide save while preserving all caches, lists, progress, answers, personal notes, images and settings.",
+  "rules": [
+    "Preserve full descriptions and source facts. Never invent missing cache details or coordinates.",
+    "Use ONE unified stages system for all progressive steps and questions. Leave top-level questions empty ([]). Put owner-verification, EarthCache, Virtual and required-photo questions inside stage.questions on the stage where they are answered.",
+    "Never duplicate an item across stages or between inputs and questions: values that feed coordinate formulas or puzzle steps go in stage.inputs; answers sent to the cache owner go in stage.questions. Never put the same item in both.",
+    "A stage may have no location (set no_location: true when a stage is answered anywhere or has no coordinates) and may hold multiple questions (e.g. an EarthCache with several stops and 2-3 questions per stop). All stage.questions compile in order for Copy answers / Send to owner.",
+    "Create stable question ids and complete prompts with the location, object, action, subparts, examples, units and ambiguity-resolving details so the full description is rarely needed. Use type image for required photo tasks (exported as: Photo will be attached to log!).",
+    "Convert each Multi or Puzzle step into an interactive stage. Use descriptive input labels rather than Value of A, preserve formulas exactly, and mark the last calculated coordinates as the final location.",
+    "When a listing instructs math or text operations on an observed value before using it in a formula, attach ops to the input (e.g. \"ops\": [\"×2\", \"+3\"]). Supported ops: +N, -N, ×N, ÷N, digit sum, last N, letters, alphabet, count <char>. The app shows the step-by-step calculation under the field and uses the calculated result in later stages and formulas.",
+    "Put each variable input on the stage where the observation is made. Earlier-stage variables are automatically available to later formulas; do not duplicate every input on the final stage.",
+    "Associate waypoints with stable stage ids using waypoint.stage. Keep notes and unknown waypoint fields even if coordinates are unavailable; preserve raw observations, ops/transformations, offset bases, checker results and stage progress.",
+    "Put final-container or hide information in finalDetails and attach checker links to the applicable stage.",
+    "Keep premium notes in personal_note and retain unknown fields rather than discarding them.",
+    "Return valid geocache-field-save version 3 JSON and retain schema and model_processing_guide."
+  ],
+  "stage_input_examples": [
+    {
+      "l": "Look behind the sculpture and count the arrows pointing from the red dot to get A.",
+      "L": "A",
+      "num": true
+    },
+    {
+      "l": "Count the steps, multiply by 2, then add 3 to get B.",
+      "L": "B",
+      "num": true,
+      "ops": [
+        "×2",
+        "+3"
+      ]
+    },
+    {
+      "l": "Read the four-digit year on the plaque; its digits fill A through D.",
+      "L": "ABCD"
+    },
+    {
+      "l": "Record the words shown beneath the image for the checker.",
+      "L": "",
+      "kind": "text"
+    }
   ]
 };
 function buildSave(scope) {
@@ -935,7 +963,7 @@ function buildSave(scope) {
   for(const im of media)imageIds.add(im.id);
   const payloads=all?DB.image_payloads||{}:Object.fromEntries(Object.entries(DB.image_payloads||{}).filter(([id])=>imageIds.has(id)));
   return {...(all?DB.envelope||{}:{}), media_archive: media, recovery, conflicts: all?DB.conflicts||[]:(DB.conflicts||[]).filter(c=>selected.has(c.code)), image_payloads: payloads, format: 'geocache-field-save', version: 3, exported: new Date().toISOString(),
-    schema: {questions: ['id', 'n', 'title', 'prompt', 'location', 'context', 'instructions', 'type', 'options', 'answerFields', 'final'], questionTypes: ['text', 'textarea', 'number', 'choice', 'confirmation', 'image'], stages: ['id', 'title', 'note', 'desc', 'no_location', 'inputs', 'questions', 'choices', 'N', 'S', 'W', 'E', 'coords', 'offset', 'checks', 'manual_coords', 'finalDetails', 'checker'], stageInputs: ['id','l','L','kind','num','ph','ops','transform'], waypoints: ['id','prefix','name','type','code','coords','lat','lon','note','stage'], progress: ['ans','notes','st','solved','use_saved_final'], stageProgress: ['in','done','base','original','solved'], cacheExtras: ['personal_note', 'links', 'images', 'hint', 'checker']},
+    schema: SAVE_SCHEMA,
     model_processing_guide: MODEL_PROCESSING_GUIDE,
     settings: {north: UI.north || 'true', decl: DECL(), mapProvider: UI.mapProvider || 'simple', apiKeys: {carto: UI.cartoKey || ''}},
     caches: codes.map(c => DB.caches[c]), trips: trips.map(t => ({id: t.id, name: t.name, emoji: t.emoji || '', codes: t.codes.filter(c => codes.includes(c))})), prog: p};
@@ -2980,7 +3008,7 @@ function renderDrawer() {
 }
 const SAMPLE = `{
   "format": "geocache-field-save",
-  "version": 2,
+  "version": 3,
   "settings": {"north": "true", "decl": -10.1, "mapProvider": "simple", "apiKeys": {"carto": ""}},
   "caches": [
     {
@@ -2998,19 +3026,23 @@ const SAMPLE = `{
       "photo": "optional",
       "photo_note": "Optional photo at the location",
       "policy": ["Logs without answers may be deleted."],
-      "questions": [
-        "What was the purpose of reclaiming the land?",
-        {"id": "q-subsidence", "n": "3", "title": "Identify the type of subsidence", "location": "At the posted coordinates", "context": "Use the nearby landform and the listing's explanation.", "prompt": "What type of subsidence is responsible here? Explain the observation that supports your answer.", "type": "textarea", "options": [{"label": "A", "text": "Oil extraction"}, {"label": "B", "text": "Groundwater"}]},
-        {"id": "q-photo", "n": "4", "title": "Take the required site photo", "prompt": "Include yourself and the requested landmark in the frame.", "type": "image"}
-      ],
+      "questions": [],
       "links": [{"text": "Trail map", "url": "https://example.com/map.pdf"}],
       "waypoints": [{"prefix": "S1", "name": "Stage 1: the gate", "type": "Stage of a Multicache", "coords": "N 38° 53.200 W 077° 02.100", "note": "Count the posts"}],
       "stages": [
-        {"title": "Stage 1 → 2", "note": "At the gate",
-         "inputs": [{"l": "Year on the plaque", "L": "ABCD"}, {"l": "Number of steps", "L": "E", "num": true}],
-         "N": "38 52.(A+B)C", "W": "077 01.D(E*2)"},
-        {"title": "Choose the observed answer", "choices": [{"label": "Red door", "coords": "N 38° 52.200 W 077° 01.300"}, {"label": "Blue door", "coords": "N 38° 52.250 W 077° 01.350"}]},
-        {"title": "Calculate the final", "inputs": [{"l": "Full field instruction for A", "L": "A", "num": true}], "N": "38 52.1A0", "W": "077 01.200", "finalDetails": "The container is low, behind the left side of the stone wall.", "checker": [{"label": "Certitude", "url": "https://www.certitudes.org/certitude"}]}
+        {"id": "s1", "title": "Stage 1 → 2", "note": "At the gate",
+         "inputs": [
+           {"l": "Year on the plaque (digits fill A-D)", "L": "ABCD"},
+           {"l": "Number of steps (×2 then +3 gives E)", "L": "E", "num": true, "ops": ["×2", "+3"]}
+         ],
+         "N": "38 52.(A+B)C", "W": "077 01.D(E)"},
+        {"id": "s2", "title": "Stop 2: Subsidence & Photo", "no_location": true,
+         "questions": [
+           {"id": "q-subsidence", "n": "1", "title": "Identify the type of subsidence", "location": "At the posted coordinates", "context": "Use the nearby landform and the listing's explanation.", "prompt": "What type of subsidence is responsible here? Explain the observation that supports your answer.", "type": "textarea", "options": [{"label": "A", "text": "Oil extraction"}, {"label": "B", "text": "Groundwater"}]},
+           {"id": "q-photo", "n": "2", "title": "Take the required site photo", "prompt": "Include yourself and the requested landmark in the frame.", "type": "image"}
+         ],
+         "finalDetails": "The container is low, behind the left side of the stone wall.",
+         "checker": [{"label": "Certitude", "url": "https://www.certitudes.org/certitude"}]}
       ]
     }
   ],
@@ -3018,15 +3050,14 @@ const SAMPLE = `{
 }`;
 const FIELD_GUIDE = [
   ['code or name', 'Required — at least one. Everything else is optional. The code is the cache’s id: a second import with the same code updates the first.'],
-  ['type', 'Traditional · Multi · Puzzle (Mystery) · EarthCache · Virtual · Letterbox Hybrid · Wherigo · Event · Webcam · Adventure Lab. Multi and Puzzle caches get stages detected automatically from the description.'],
+  ['type', 'Traditional · Multi · Puzzle (Mystery) · EarthCache · Virtual · Letterbox Hybrid · Wherigo · Event · Webcam · Adventure Lab.'],
   ['description', 'The full listing text. Keep it unchanged; the app shows it and mines it for formulas.'],
   ['coords', 'Posted coordinates as printed, e.g. N 38° 53.103 W 077° 02.175 (or 38.8850, -77.0363). Without them the cache isn’t on the map.'],
-  ['questions', 'Final questions only: what you answer and send at the end (EarthCache, owner-verification, final photo). Puzzle/multi steps that build coordinates belong in stages instead. Strings or rich objects with stable id, n, title, prompt, location, context, type, options and answerFields. Types: text, textarea, number, choice, confirmation or image. Image tasks export “Photo will be attached to log!”.'],
+  ['stages', 'The single unified system for all progressive steps and questions. Each stage has optional location (coords, N/W formula, choices, or no_location: true), optional coordinate/puzzle inputs (with optional ops math like ["×2", "+3"]), and optional questions (sent to the owner). All stage questions compile in order for Copy answers / Send to owner.'],
   ['photo', 'required · optional · none · unknown (default). With photo_note quoting the listing.'],
-  ['stages', 'Multi and puzzle steps: descriptive letter inputs, free-text observations, choices, N/W formulas, fixed coordinates, finalDetails and stage-specific checker links. Input labels are editable in the field.'],
-  ['waypoints', 'The listing’s Additional Waypoints: prefix, name, type, coords, note. Matched to stages by number or name.'],
+  ['waypoints', 'The listing’s Additional Waypoints: prefix, name, type, coords, note. Matched to stages by id, number or name.'],
   ['personal_note · hint · links · checker · images · policy · owner · d · t · size', 'Optional extras. personal_note holds the premium per-cache note. Unknown fields are kept under extra.']];
-const AI_PROMPT = `You convert geocaching.com cache details into ONE JSON object for the "Geocache Field Guide" app.
+const AI_PROMPT = `You convert geocaching.com cache details into ONE JSON object for the "Geocache Field Guide" app (geocache-field-save version 3).
 
 OUTPUT RULES
 - Output only the JSON object: no commentary, no markdown, no code fences. Valid JSON (double quotes, no trailing commas, no comments).
@@ -3043,29 +3074,44 @@ description: the FULL listing text, unchanged, line breaks as \n. Do not summari
 hint: the hint text, if shown
 photo: "required" only if logging requires posting a photo; "optional" if encouraged but not required; "none" if the listing says nothing; "unknown" if you can't tell. photo_note: the sentence that says so.
 policy: array of sentences about log deletion, waiting for a reply, or not posting answers in the log
-questions: ONLY the questions answered and sent at the very end (EarthCache/Virtual questions, owner-verification questions, required photos), shown in a bottom \"Final questions\" section. Do NOT list values that feed a coordinate formula or puzzle step here; those are stage inputs. A Multi/Puzzle with no end questions has an empty or omitted questions array. Each is a rich question object. Preserve every useful detail so the finder rarely needs to reopen the full description: {"id": a stable descriptive id, "n": the listing number, "title": a short heading, "prompt": the complete question or task, "location": where to stand/look, "context": helpful listing details, "type": "text"|"textarea"|"number"|"choice"|"confirmation"|"image"}. Keep all subparts, examples and location references. If a question needs several separate answers, add "answerFields": [{"id":"depth","label":"Measured depth","type":"number","unit":"in"}]. If answer choices are listed, add "options". Include photo tasks with type "image"; the app opens the camera and exports “Photo will be attached to log!”. Exclude only rules, spoiler warnings and instructions about how to send.
 personal_note: the user's private premium per-cache note, if present
 links: [{"text": "...", "url": "..."}] for links in the listing (maps, PDFs, checkers)
 checker: [{"label": "GeoChecker", "url": "..."}] for GeoChecker or Certitude links
 waypoints: [{"prefix": "S1", "name": "...", "type": "...", "coords": "N ... W ...", "note": "..."}] from the "Additional Waypoints" list
-stages: the solve steps for Multi caches and Puzzles that lead up to the final location (see below). Letters/values that build coordinates go here as inputs, never in questions
+questions: leave empty ([]) or omit — ALL questions now live inside stages (see STAGES below) so there are no duplicated stages or questions.
+stages: the single unified system for all progressive steps (Multi/Puzzle solve steps AND EarthCache/Virtual/owner-verification questions).
 
-STAGES
-A stage is one step: you gather information, do some math, and get the next location.
-- Formula stage: {"title": "Stage 1 → 2", "note": "short hint", "inputs": [...], "N": "...", "W": "..."}
-- Checker or field-answer stage: {"title": "Read the plaque → checker", "inputs": [{"l": "Words on the plaque", "kind": "text"}]}
-- Answer choices that each reveal coordinates: {"title": "Choose the observed answer → final", "choices": [{"label": "Two ants", "coords": "N ... W ..."}, {"label": "Three ants", "coords": "N ... W ..."}]}
-- Any stage may also have "desc": Markdown text for that stage (copy useful instructions; links as [text](https://url)), "finalDetails" for final-container or hide information revealed after solving, and "checker": [{"label":"Certitude","url":"..."}] when a checker applies to that stage.
-- Location given outright: {"title": "Stage 3", "coords": "N 38° 52.100 W 077° 01.200"}
-- If the listing gives ALL stage coordinates upfront, make one stage per location with "coords".
-- If there is no math but the finder must collect a checker response or choose among coordinate answers, use text inputs or choices so the task remains interactive.
-Place each input on the stage where the finder observes it. Values carry forward to later stages of the same cache, so the final stage can contain only coordinate formulas and no repeated inputs. If a later stage reuses a variable letter, that stage supplies the new value.
-inputs are the things the finder must go count or read, named with the letters the listing uses (UPPERCASE). Make every label a complete field instruction with the object/location, action, ambiguity-resolving detail and how the result becomes the letter; never use sparse labels such as “Value of A”:
-  {"l": "Year on the plaque", "L": "ABCD"}              a number whose digits fill the letters, one digit per letter
-  {"l": "Number of steps", "L": "E", "num": true}       ONE letter holding a whole number of any length
-  {"l": "Date", "L": "ABCDEFG", "date": true}           a date typed as M DD YYYY
-  {"l": "Words on the plaque", "kind": "text"}            a free-text field observation or checker response
-N and W (or S and E) are the coordinate formulas, copied exactly as the listing prints them but written as "<degrees> <minutes>.<decimals>". Example: listing "N 38° 52.(A+B)C W 077° 01.DE(F-G)" becomes "N": "38 52.(A+B)C", "W": "077 01.DE(F-G)". Letters are variables. Round brackets are arithmetic using + - * / % (nesting allowed). Digits, dots and spaces are copied as they are.
+STAGES (UNIFIED SYSTEM — NO DUPLICATES)
+Every progressive step is a stage. A stage may have an optional location, coordinate/puzzle inputs, and/or owner questions:
+- Formula stage: {"id": "s1", "title": "Stage 1 → 2", "note": "short hint", "inputs": [...], "N": "...", "W": "..."}
+- Checker or field-answer stage: {"id": "s1", "title": "Read the plaque → checker", "inputs": [{"l": "Words on the plaque", "kind": "text"}]}
+- Answer choices that each reveal coordinates: {"id": "s1", "title": "Choose the observed answer → final", "choices": [{"label": "Two ants", "coords": "N ... W ..."}, {"label": "Three ants", "coords": "N ... W ..."}]}
+- Question stage (EarthCache / Virtual / owner verification): {"id": "s1", "title": "Stop 1: Cliff", "coords": "N ... W ...", "questions": [...]}
+- Stage with NO location (answered anywhere, or summary questions): set "no_location": true and omit coords/N/W.
+- Any stage may also have "desc": Markdown text for that stage (links as [text](https://url)), "finalDetails" for final-container/hide details revealed after solving, and "checker": [{"label":"Certitude","url":"..."}].
+- Location given outright: {"id": "s3", "title": "Stage 3", "coords": "N 38° 52.100 W 077° 01.200"}
+- NEVER duplicate an item between stage.inputs and stage.questions, and NEVER put stage questions in top-level questions:
+  * Values that feed a coordinate formula or puzzle step -> stage.inputs ONLY.
+  * Questions answered and sent to the cache owner (EarthCache/Virtual/owner-verification/required photo) -> stage.questions ONLY.
+
+STAGE INPUTS & PER-INPUT MATH (ops)
+Place each input on the stage where the finder observes it. Values carry forward automatically to later stages of the same cache, so the final stage can contain only coordinate formulas and no repeated inputs. If a later stage reuses a variable letter, that stage supplies the new value.
+Make every label a complete field instruction with the object/location, action, ambiguity-resolving detail and how the result becomes the letter; never use sparse labels like "Value of A":
+  {"l": "Year on the plaque", "L": "ABCD"}                       digits fill the letters, one digit per letter
+  {"l": "Number of steps", "L": "E", "num": true}                ONE letter holding a whole number of any length
+  {"l": "Count windows, ×2 then +3", "L": "F", "num": true, "ops": ["×2", "+3"]}   applies math to the observed input; shown live under the field and used in later formulas
+  {"l": "Date", "L": "ABCDEFG", "date": true}                    a date typed as M DD YYYY
+  {"l": "Words on the plaque", "kind": "text"}                   a free-text field observation or checker response
+Supported ops values (applied left-to-right): "+N", "-N", "×N", "÷N", "digit sum", "last N", "letters", "alphabet", "count <char>".
+N and W (or S and E) are coordinate formulas written as "<degrees> <minutes>.<decimals>". Example: listing "N 38° 52.(A+B)C W 077° 01.DE(F-G)" becomes "N": "38 52.(A+B)C", "W": "077 01.DE(F-G)". Letters are variables; round brackets are arithmetic (+ - * / %, nesting allowed).
+
+STAGE QUESTIONS (COMPILED FOR COPY ANSWERS / SEND TO OWNER)
+Each entry in stage.questions is a rich question object (an EarthCache can have multiple stages with several questions per stage; all stage.questions compile in order when copying answers):
+  {"id": "q1", "n": "1", "title": "Short heading", "prompt": "Complete question or task", "location": "Where to stand/look", "context": "Helpful listing details", "type": "text"|"textarea"|"number"|"choice"|"confirmation"|"image"}
+- If a question needs several separate answers, add "answerFields": [{"id":"depth","label":"Measured depth","type":"number","unit":"in"}].
+- If answer choices are listed, add "options": [{"label":"A","text":"..."}].
+- Include required photo tasks with type "image"; the app opens the camera and exports "Photo will be attached to log!".
+- Exclude only rules, spoiler warnings, and instructions about how to send.
 
 EXAMPLE OF A COMPLETE OUTPUT
 ` + SAMPLE.replace(/\n\s*"trips"[\s\S]*$/, '\n}') + `
