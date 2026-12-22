@@ -22,6 +22,8 @@ def main(browser, origin):
         requests.append((method, url, auth))
         if auth != 'Bearer github_pat_TEST_SECRET_12345':
             return route.fulfill(status=401, content_type='application/json', body=json.dumps({'message': 'Bad credentials'}))
+        if '/user/repos' in url and method == 'GET':
+            return route.fulfill(status=200, content_type='application/json', body=json.dumps([{'full_name': 'erinschief/private-saves', 'default_branch': 'main', 'private': True}]))
         if '/git/blobs/' in url and method == 'GET':
             return route.fulfill(status=200, content_type='application/json', body=json.dumps({'sha': remote['sha'], 'encoding': 'base64', 'content': remote['content_b64']}))
         if '/contents/' in url and method == 'GET':
@@ -120,6 +122,11 @@ def main(browser, origin):
     page.wait_for_timeout(100)
     assert page.evaluate("localStorage.getItem('gfs2:gh')") is None
     assert page.locator('[data-act="gh-push"]').count() == 0
+    # 7. Auto-detect repo & branch from token alone
+    page.locator('#gh-token').fill('github_pat_TEST_SECRET_12345')
+    page.locator('[data-act="gh-detect"]').click()
+    page.wait_for_function("document.getElementById('gh-repo')?.value === 'erinschief/private-saves'")
+    assert page.locator('#gh-branch').input_value() == 'main'
 
     assert not errors, errors
     ctx.close()

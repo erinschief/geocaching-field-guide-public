@@ -2357,14 +2357,19 @@ const mercY = (lat, z) => { const s = Math.sin(Math.max(-85, Math.min(85, lat)) 
 let MAPTAP = null;
 let PLANFOCUS = null, PLANMISSING = 0, PLANZOOM = 0, PLANPAN = {x: 0, y: 0}, MAPMOVED = false;
 const MAP_LOC = {pos: null, error: '', seq: 0};
+function mapPxWidth() {
+  const wrap = document.querySelector('.mapwrap');
+  const w = wrap?.clientWidth || ((document.getElementById('app')?.clientWidth || Math.min(760, window.innerWidth || 380)) - 28);
+  return Math.max(360, Math.min(900, w));
+}
 function mapLocationSVG(x0, y0, vbw, vbh, z) {
   if (!MAP_LOC.pos) return '';
   const ux = mercX(MAP_LOC.pos.lon, z), uy = mercY(MAP_LOC.pos.lat, z);
   if (ux < x0 || ux > x0 + vbw || uy < y0 || uy > y0 + vbh) return '';
-  const k = vbw / 380;
-  return `<g data-map-location="true" pointer-events="none" aria-label="Your location"><title>Your location</title>`
+  const k = vbw / mapPxWidth();
+  return `<g class="mk" data-map-location="true" data-x="${ux}" data-y="${uy}" pointer-events="none" aria-label="Your location"><title>Your location</title>`
     + `<defs><filter id="map-loc-shadow" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="${1 * k}" stdDeviation="${1.6 * k}" flood-color="#0f172a" flood-opacity="0.35"/></filter></defs>`
-    + `<circle data-map-location-halo="true" cx="${ux}" cy="${uy}" r="${18 * k}" fill="var(--loc-halo)" stroke="var(--loc-halo-line)" stroke-width="${1 * k}"/>`
+    + `<circle data-map-location-halo="true" cx="${ux}" cy="${uy}" r="${9 * k}" fill="var(--loc-halo)" stroke="var(--loc-halo-line)" stroke-width="${1 * k}"/>`
     + `<circle data-map-location-core="true" cx="${ux}" cy="${uy}" r="${5.5 * k}" fill="var(--loc)" stroke="#fff" stroke-width="${2.4 * k}" filter="url(#map-loc-shadow)"/>`
     + `</g>`;
 }
@@ -2377,7 +2382,7 @@ function updateMapLocationUI() {
   const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
   if (vb.length !== 4 || vb.some(Number.isNaN)) return;
   const markup = mapLocationSVG(vb[0], vb[1], vb[2], vb[3], +svg.dataset.z);
-  if (markup) svg.insertAdjacentHTML('beforeend', markup);
+  if (markup) { svg.insertAdjacentHTML('beforeend', markup); rescaleMarkers(svg); }
 }
 function refreshMapLocation() {
   const seq = ++MAP_LOC.seq;
@@ -2415,8 +2420,8 @@ function mapSVG() {
   const baseSize = Math.max(mercX(maxLon, autoZ) - mercX(minLon, autoZ), mercY(minLat, autoZ) - mercY(maxLat, autoZ), 200) + 2 * pad;
   const vbw = baseSize / scale, vbh = vbw;
   const cx = (mercX(minLon, z) + mercX(maxLon, z)) / 2 + PLANPAN.x * vbw, cy = (mercY(minLat, z) + mercY(maxLat, z)) / 2 + PLANPAN.y * vbh;
-  const x0 = cx - vbw / 2, y0 = cy - vbh / 2, k = vbw / 380, X = lo => mercX(lo, z), Y = la => mercY(la, z);
-  let s = `<svg id="map" data-z="${z}" data-autoz="${autoZ}" data-center-x="${(mercX(minLon, z) + mercX(maxLon, z)) / 2}" data-center-y="${(mercY(minLat, z) + mercY(maxLat, z)) / 2}" data-basew="${vbw * scale}" data-vbw="${vbw}" data-vbh="${vbh}" viewBox="${x0} ${y0} ${vbw} ${vbh}" xmlns="http://www.w3.org/2000/svg">`;
+  const x0 = cx - vbw / 2, y0 = cy - vbh / 2, k = vbw / mapPxWidth(), X = lo => mercX(lo, z), Y = la => mercY(la, z);
+  let s = `<svg id="map" data-z="${z}" data-autoz="${autoZ}" data-center-x="${(mercX(minLon, z) + mercX(maxLon, z)) / 2}" data-center-y="${(mercY(minLat, z) + mercY(maxLat, z)) / 2}" data-basew="${vbw * scale}" data-vbw="${vbw}" data-vbh="${vbh}" data-mapw="${mapPxWidth()}" viewBox="${x0} ${y0} ${vbw} ${vbh}" xmlns="http://www.w3.org/2000/svg">`;
   s += `<rect x="${x0 - 400}" y="${y0 - 400}" width="${vbw + 800}" height="${vbh + 800}" fill="var(--land)"/>`;
   if (UI.mapProvider !== 'off' && prov.url && !(prov.key && !UI.cartoKey)) {
     const tx0 = Math.floor(x0 / 256), tx1 = Math.floor((x0 + vbw) / 256), ty0 = Math.max(0, Math.floor(y0 / 256)), ty1 = Math.min(2 ** z - 1, Math.floor((y0 + vbh) / 256));
@@ -3273,6 +3278,42 @@ async function ghPush() {
     ghSetStatus('Push failed: ' + e.message, 'note warn');
   } finally { GH_BUSY = false; }
 }
+async function ghDetectRepo(autoSave = false) {
+  if (GH_BUSY) return false;
+  const token = (document.getElementById('gh-token')?.value || ghConfig().token || '').trim();
+  if (!token) { ghSetStatus('Paste your fine-grained GitHub token first, then tap Detect from token.', 'note warn'); return false; }
+  GH_BUSY = true; ghSetStatus('Checking repositories accessible to this token…');
+  try {
+    const res = await fetch('https://api.github.com/user/repos?per_page=100&sort=updated', {headers: ghHeaders(token)});
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw Error(err.message || ('GitHub returned HTTP ' + res.status)); }
+    const repos = (await res.json()).filter(r => r && r.full_name).sort((a, b) => Number(!!b.private) - Number(!!a.private));
+    if (!repos.length) { ghSetStatus('No repositories were returned for this token. Check that it has repository access granted.', 'note warn'); return false; }
+    const pickWrap = document.getElementById('gh-repo-pick-wrap');
+    if (repos.length === 1) {
+      const r = repos[0];
+      if (document.getElementById('gh-repo')) document.getElementById('gh-repo').value = r.full_name;
+      if (document.getElementById('gh-branch')) document.getElementById('gh-branch').value = r.default_branch || 'main';
+      if (pickWrap) pickWrap.innerHTML = '';
+      if (autoSave) {
+        const prev = ghConfig();
+        const next = {repo: r.full_name, branch: (document.getElementById('gh-branch')?.value || r.default_branch || 'main').trim() || 'main', path: (document.getElementById('gh-path')?.value || 'geocache-field-save.json').trim() || 'geocache-field-save.json', token, lastSha: prev.repo === r.full_name ? prev.lastSha : '', lastSync: prev.repo === r.full_name ? prev.lastSync : ''};
+        ghSaveConfig(next); render();
+        ghSetStatus(`Detected ${r.full_name} (${next.branch}) and saved connection to this browser only.`, 'note okm');
+      } else {
+        ghSetStatus(`Detected ${r.full_name} (${r.default_branch || 'main'}). Tap Save connection to finish.`, 'note okm');
+      }
+      return true;
+    }
+    if (pickWrap) {
+      pickWrap.innerHTML = `<label style="margin-top:6px">Choose repository from token<select id="gh-repo-pick"><option value="">Select a repository…</option>${repos.map(r => `<option value="${esc(r.full_name)}|${esc(r.default_branch || 'main')}">${esc(r.full_name)}${r.private ? ' (private)' : ''}</option>`).join('')}</select></label>`;
+    }
+    ghSetStatus(`Found ${repos.length} repositories for this token. Pick one above, then tap Save connection.`, 'note okm');
+    return false;
+  } catch (e) {
+    ghSetStatus('Could not detect repository: ' + e.message, 'note warn');
+    return false;
+  } finally { GH_BUSY = false; }
+}
 function ghSyncHTML() {
   const cfg = ghConfig(), connected = !!(cfg.repo && cfg.token);
   const statusText = cfg.lastSync
@@ -3294,9 +3335,9 @@ function ghSyncHTML() {
       <label>Branch<input type="text" id="gh-branch" value="${esc(cfg.branch)}" placeholder="main" autocomplete="off" spellcheck="false"></label>
       <label>Save file path<input type="text" id="gh-path" value="${esc(cfg.path)}" placeholder="geocache-field-save.json" autocomplete="off" spellcheck="false"></label>
       <label>Fine-grained token<input type="password" id="gh-token" value="${esc(cfg.token)}" placeholder="github_pat_…" autocomplete="off" spellcheck="false"></label>
-    </div>
+    </div><div id="gh-repo-pick-wrap"></div>
     <div class="btns" style="margin-top:8px">
-      <button class="btn" data-act="gh-save">Save connection</button>
+      <button class="btn" data-act="gh-detect">Detect repo from token</button><button class="btn pri" data-act="gh-save">Save connection</button>
       ${connected ? '<button class="btn danger" data-act="gh-disconnect">Disconnect</button>' : ''}
     </div>${setupHelp}`;
   if (connected) {
@@ -3511,9 +3552,12 @@ document.addEventListener('click', async e => {
     dismissButtonConfirmation(); box.value = stagesToText(st, false); toast(st.length + ' stage' + (st.length > 1 ? 's' : '') + ' suggested — check them'); return;
   }
   if (act === 'stages-ok') { C(code).auto_stages = false; save(); rerenderCard(code); return; }
+  if (act === 'gh-detect') { ghDetectRepo(false); return; }
   if (act === 'gh-save') {
     const prev = ghConfig();
-    const next = {repo: (g('gh-repo')?.value || '').trim(), branch: (g('gh-branch')?.value || 'main').trim() || 'main', path: (g('gh-path')?.value || 'geocache-field-save.json').trim() || 'geocache-field-save.json', token: (g('gh-token')?.value || '').trim(), lastSha: prev.lastSha, lastSync: prev.lastSync};
+    const repo = (g('gh-repo')?.value || '').trim(), token = (g('gh-token')?.value || '').trim();
+    if (!repo && token) { ghDetectRepo(true); return; }
+    const next = {repo, branch: (g('gh-branch')?.value || 'main').trim() || 'main', path: (g('gh-path')?.value || 'geocache-field-save.json').trim() || 'geocache-field-save.json', token, lastSha: prev.lastSha, lastSync: prev.lastSync};
     if (next.repo !== prev.repo || next.branch !== prev.branch || next.path !== prev.path) { next.lastSha = ''; next.lastSync = ''; }
     const bad = ghValidate(next); if (bad) { ghSetStatus(bad, 'note warn'); return; }
     ghSaveConfig(next); render(); ghSetStatus('GitHub connection saved to this browser only.', 'note okm'); return;
@@ -3690,6 +3734,7 @@ document.addEventListener('change', async e => {
     PLANFOCUS = null; TOP_CONFIRM = null; ARMED = ''; PLANZOOM = 0; PLANPAN = {x: 0, y: 0}; save(); render(); return;
   }
   if (t.id === 'mapprov') { UI.mapProvider = t.value; PLANZOOM = 0; PLANPAN = {x: 0, y: 0}; save(); render(); return; }
+  if (t.id === 'gh-repo-pick' && t.value) { const [r, br] = t.value.split('|'); const gr=document.getElementById('gh-repo'),gb=document.getElementById('gh-branch'); if (gr) gr.value = r; if (gb) gb.value = br || 'main'; return; }
   if (t.id === 'cartokey') { UI.cartoKey = t.value.trim(); save(); render(); return; }
   if (t.id === 'impdest') { UI.importDest = t.value; save(); const n = document.querySelector('.newlist'); if (n) n.hidden = t.value !== 'new'; return; }
   if (t.name === 'impmode') { UI.importMode = t.value; save(); return; }
