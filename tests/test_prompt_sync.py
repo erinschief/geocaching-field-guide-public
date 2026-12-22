@@ -13,7 +13,7 @@ m_guide = re.search(r'const MODEL_PROCESSING_GUIDE = (\{[\s\S]*?\n\});', html)
 assert m_guide, 'MODEL_PROCESSING_GUIDE not found in index.html'
 html_guide = json.loads(m_guide.group(1))
 
-m_prompt = re.search(r'const AI_PROMPT = `([\s\S]*?)`;\nfunction renderData', html)
+m_prompt = re.search(r'const AI_PROMPT = `([\s\S]*?)`;\n', html)
 assert m_prompt, 'AI_PROMPT not found in index.html'
 ai_prompt = m_prompt.group(1)
 
