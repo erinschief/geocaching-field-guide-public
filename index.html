@@ -302,7 +302,7 @@ details.menu[open]>summary{color:var(--text)}
 .vwstage img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform-origin:50% 50%;-webkit-user-drag:none;pointer-events:none;will-change:transform}
 .vwstage img[hidden]{display:none}.vwmsg{position:absolute;inset:0;display:grid;place-items:center;color:#fff;padding:20px;text-align:center}.vwmsg[hidden]{display:none}
 .vwtools{display:flex;justify-content:space-between;order:2;padding:8px 12px 12px}.vwtools button{display:grid;place-items:center;min-width:48px;min-height:48px}
-.vwtools button.danger[data-confirm],.vwtools button.danger[data-confirm]:hover{background:#6b130d;border-color:#4a0d09;color:#fff}
+.vwtools button.danger[data-confirm],.vwtools button.danger[data-confirm]:hover,.mpop button.danger[data-confirm],.mpop button.danger[data-confirm]:hover{background:#6b130d;border-color:#4a0d09;color:#fff}
 .vwtools button{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);color:#fff;border-radius:10px;padding:9px 9px;font:inherit;font-size:14px;cursor:pointer;min-width:38px}
 .vwtools button:disabled{opacity:.35}
 .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#16221b;color:#fff;border-radius:12px;padding:10px 14px;z-index:90;max-width:min(92vw,420px);font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
@@ -3576,10 +3576,13 @@ document.addEventListener('click', async e => {
   }
   if (act === 'savestages') { const c = C(code); const previous=c.stages; try { c.stages = textToStages(g('stext').value, previous); } catch(err) { toast(err.message); return; } remapStageInputs(code,previous,c.stages); c.auto_stages = false; closeModal(); save(); rerenderCard(code); return; }
   if (act === 'remove-cache') {
-    openModal(`<h2>Remove from library?</h2><p>“${esc(C(code).name)}” and its saved answers will be deleted from this browser. Export first if you want a copy.</p>
-      <div class="btns"><button class="btn danger" data-act="confirm-remove" data-code="${code}">Remove</button><button class="btn" data-act="closemodal">Cancel</button></div>`); return;
+    const key = 'remove-cache:' + code;
+    if (ARMED !== key || el.dataset.confirm !== '1') {
+      showButtonConfirmation(el, () => { ARMED = key; el.dataset.confirm = '1'; el.textContent = 'Tap again to remove'; el.setAttribute('aria-label', 'Confirm remove from library'); }, () => { if (ARMED === key) ARMED = ''; if (el.isConnected) { delete el.dataset.confirm; el.textContent = 'Remove from library'; el.setAttribute('aria-label', 'Remove from library'); } }, 4000);
+      return;
+    }
+    dismissButtonConfirmation(); deleteSavedCache(code); return;
   }
-  if (act === 'confirm-remove') { closeModal(); deleteSavedCache(code); return; }
   if(act==='metro-map'){openMetroMap();return;}
   if(act==='sheet-close'){dismissSheet();return;}
   if (act === 'closemodal') { closeModal(); return; }
