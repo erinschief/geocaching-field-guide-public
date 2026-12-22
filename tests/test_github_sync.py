@@ -75,7 +75,7 @@ def main(browser, origin):
       C('GCONE').images=[{id:'img_sync', name:'pin.png', caption:'', kind:'', qid:'', w:32, h:32}];
       save();
     }""")
-    page.locator('[data-act="gh-push"]').click()
+    page.locator('#gh-sync [data-act="gh-push"]').click()
     page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('Pushed')")
     assert remote['exists'] and remote['sha']
     pushed_text = base64.b64decode(remote['content_b64']).decode('utf-8')
@@ -96,19 +96,40 @@ def main(browser, origin):
     remote['large_mode'] = True  # also exercise >1 MB git/blobs fallback!
 
     puts_before = sum(1 for m, _, _ in requests if m == 'PUT')
-    page.locator('[data-act="gh-push"]').click()
+    page.locator('#gh-sync [data-act="gh-push"]').click()
     page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('Pull from GitHub first')")
     puts_after = sum(1 for m, _, _ in requests if m == 'PUT')
     assert puts_after == puts_before, 'Stale push must not send PUT'
 
-    # 4. Pull merges the remote cache (via git/blobs fallback) and updates lastSha
+    # 4. Default pull REPLACES local changes (local-only cache GCLOCALONLY is overwritten)
+    page.evaluate("DB.caches.GCLOCALONLY = {code:'GCLOCALONLY', name:'Local Only', type:'Traditional', lat:38.8, lon:-77.0, coords:'', description:'', stages:[], questions:[], images:[], waypoints:[], links:[], policy:[]}; save();")
     page.locator('[data-act="gh-pull"]').click()
-    page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('Pulled')")
-    assert page.evaluate("!!C('GCREMOTE')")
+    page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('replaced local')")
+    assert page.evaluate("!!C('GCREMOTE') && !C('GCLOCALONLY')")
     assert any('/git/blobs/sha_remote_newer' in u for _, u, _ in requests)
 
+    # 4b. Checking 'Merge with local save on pull' keeps local-only caches on pull
+    page.evaluate("DB.caches.GCLOCALKEEP = {code:'GCLOCALKEEP', name:'Keep Me', type:'Traditional', lat:38.8, lon:-77.0, coords:'', description:'', stages:[], questions:[], images:[], waypoints:[], links:[], policy:[]}; save();")
+    page.locator('#gh-merge-pull').check()
+    page.locator('[data-act="gh-pull"]').click()
+    page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('merged')")
+    assert page.evaluate("!!C('GCREMOTE') && !!C('GCLOCALKEEP')")
+
+    # 4c. Sidebar search by title & GC code + sidebar GitHub sync footer
+    page.locator('[data-act="drawer"]').first.click()
+    assert 'sync connected' in page.locator('#drawer-sync').inner_text().lower()
+    assert page.locator('#drawer-sync [data-act="gh-push"]').count() == 1
+    assert page.locator('#drawer-sync [data-act="gh-pull"]').count() == 1
+    assert 'Last synced:' in page.locator('#dgh-status').inner_text()
+    page.locator('#dsearch').fill('GCREMOTE')
+    assert page.locator('#dsearch-results [data-act="drawer-open"][data-code="GCREMOTE"]').count() == 1
+    page.locator('#dsearch').fill('From Laptop')
+    page.locator('#dsearch-results [data-act="drawer-open"][data-code="GCREMOTE"]').click()
+    assert page.evaluate("UI.tab === 'field' && UI.fieldCache === 'GCREMOTE'")
+    page.locator('#t-data').click()
+
     # 5. Now push succeeds with the updated SHA
-    page.locator('[data-act="gh-push"]').click()
+    page.locator('#gh-sync [data-act="gh-push"]').click()
     page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('Pushed')")
     assert sum(1 for m, _, _ in requests if m == 'PUT') == puts_before + 1
 
@@ -121,7 +142,7 @@ def main(browser, origin):
     page.locator('[data-act="gh-disconnect"]').click()
     page.wait_for_timeout(100)
     assert page.evaluate("localStorage.getItem('gfs2:gh')") is None
-    assert page.locator('[data-act="gh-push"]').count() == 0
+    assert page.locator('#gh-sync [data-act="gh-push"]').count() == 0
     # 7. Auto-detect repo & branch from token alone
     page.locator('#gh-token').fill('github_pat_TEST_SECRET_12345')
     page.locator('[data-act="gh-detect"]').click()
