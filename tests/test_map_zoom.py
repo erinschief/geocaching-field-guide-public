@@ -38,6 +38,22 @@ def run(browser, origin, touch, reduced=True):
       const g=[...s.querySelectorAll('.mk')].map(e=>e.getAttribute('transform')||'');return {r,g}}""")
     assert live['r'] < 1 and all(f'scale({live["r"]}' in t for t in live['g'] if t), live
     assert any(live['g']), live
+    # live location dot also has .mk class, tight halo (9*k vs 5.5*k core), and scales live during zoom
+    page.evaluate("MAP_LOC.pos={lat:38.90,lon:-77.04}; PLANZOOM=0; PLANPAN={x:0,y:0}; renderPlan();")
+    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+    page.mouse.wheel(0, -300)
+    page.wait_for_timeout(30)
+    loc_check = page.evaluate("""()=>{
+      const g=document.querySelector('#map [data-map-location="true"]');
+      const halo=+g.querySelector('[data-map-location-halo]').getAttribute('r');
+      const core=+g.querySelector('[data-map-location-core]').getAttribute('r');
+      const hasMk=g.classList.contains('mk') && !!g.getAttribute('transform');
+      const markPx=document.querySelector('#map [data-act="mapmark"] circle:not([fill="transparent"])')?.getBoundingClientRect()?.width || 0;
+      return {ratio: halo/core, hasMk, markPx};
+    }""")
+    assert abs(loc_check['ratio'] - (9 / 5.5)) < 0.05 and loc_check['hasMk'], loc_check
+    if not touch:
+        assert loc_check['markPx'] < 22, f'Desktop icon too large: {loc_check}'
     page.wait_for_timeout(400)
     assert not errors, errors
     ctx.close()

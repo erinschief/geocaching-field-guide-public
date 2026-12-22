@@ -92,7 +92,7 @@ def run_flow(browser, origin, touch):
     assert fit_box['y'] > map_box['y'] + map_box['height'] / 2
     assert page.locator('body').evaluate('(el)=>el.scrollWidth<=innerWidth')
     # Listed markers use the same radius as the public marker size.
-    assert page.evaluate("Math.abs(+document.querySelector('#map [data-code=GCONE] circle[stroke]').getAttribute('r') - 8 * +document.querySelector('#map').dataset.vbw/380)<1e-8")
+    assert page.evaluate("Math.abs(+document.querySelector('#map [data-code=GCONE] circle[stroke]').getAttribute('r') - 8 * +document.querySelector('#map').dataset.vbw/(+document.querySelector('#map').dataset.mapw||380))<1e-8")
     assert fit.evaluate("el=>getComputedStyle(el).color === getComputedStyle(document.querySelector('.nearbyrefresh')).color")
     click_marker(page, 'GCLOOSE', touch)
     expect(page.locator('#t-plan')).to_have_class('on')
