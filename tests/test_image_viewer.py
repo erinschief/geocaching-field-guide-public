@@ -58,6 +58,11 @@ def main(browser, origin):
     assert dims == [100, 200], dims
     page.reload(); page.evaluate("openViewer('GCONE',0)"); page.wait_for_function("VW.nw>0")
     assert page.evaluate("VW.nw") == 100
+    # trackpad pinch/wheel zoom scales gently with deltaY (not a 15% jump per tiny tick)
+    page.evaluate("document.getElementById('vwstage').dispatchEvent(new WheelEvent('wheel',{deltaY:-4,ctrlKey:true,clientX:400,clientY:350,cancelable:true}))")
+    z_tp = pose(page)['zoom']
+    assert 1.01 < z_tp < 1.08, f'Trackpad zoom too sensitive: {z_tp}'
+    page.evaluate("VW.pose={x:0,y:0,zoom:1}; vwApply(false);")
     # swipe down closes
     drag(page, cx, cy - 100, cx, cy + 200); page.wait_for_timeout(300)
     assert page.locator('.vw').count() == 0
