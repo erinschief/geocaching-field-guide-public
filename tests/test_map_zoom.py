@@ -1,0 +1,57 @@
+"""Map double-tap zoom and constant-size waypoint icons.
+Run: python tests/test_map_zoom.py (requires playwright; CHROMIUM_PATH defaults to /usr/bin/chromium)."""
+import functools, http.server, os, sys, threading
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+sys.path.insert(0, str(Path(__file__).parent))
+from test_plan_map import fixture, QuietServer, ROOT
+
+
+def vbw(page):
+    """Effective zoom level (the viewBox width alone resets whenever the tile level changes)."""
+    return page.evaluate("(()=>{const s=document.getElementById('map');return +s.dataset.z+Math.log2(+s.dataset.basew/s.viewBox.baseVal.width)})()")
+
+
+def run(browser, origin, touch):
+    ctx = browser.new_context(viewport={'width': 390 if touch else 1280, 'height': 844}, is_mobile=touch, has_touch=touch, reduced_motion='reduce')
+    ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith(origin) else r.abort())
+    page = ctx.new_page(); errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(origin)
+    page.evaluate('(d)=>localStorage.setItem("gfs2",JSON.stringify(d))', fixture()); page.reload()
+    page.wait_for_selector('#map')
+    box = page.locator('#map').bounding_box()
+    x, y = box['x'] + box['width'] * 0.5, box['y'] + box['height'] * 0.05
+    w0 = vbw(page)
+    if touch:
+        page.touchscreen.tap(x, y); page.wait_for_timeout(80); page.touchscreen.tap(x, y)
+    else:
+        page.mouse.dblclick(x, y)
+    page.wait_for_timeout(300)
+    w1 = vbw(page)
+    assert abs(w1 - (w0 + 1)) < 0.05, (touch, w0, w1)
+    # live marker scaling during a wheel zoom: icon transform counter-scales the viewBox change
+    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+    page.mouse.wheel(0, -300)
+    page.wait_for_timeout(30)
+    live = page.evaluate("""()=>{const s=document.getElementById('map');const r=s.viewBox.baseVal.width/+s.dataset.vbw;
+      const g=[...s.querySelectorAll('.mk')].map(e=>e.getAttribute('transform')||'');return {r,g}}""")
+    assert live['r'] < 1 and all(f'scale({live["r"]}' in t for t in live['g'] if t), live
+    assert any(live['g']), live
+    page.wait_for_timeout(400)
+    assert not errors, errors
+    ctx.close()
+
+
+if __name__ == '__main__':
+    handler = functools.partial(QuietServer, directory=str(ROOT))
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    origin = f'http://127.0.0.1:{server.server_port}/index.html'
+    base = origin.rsplit('/', 1)[0]
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH', '/usr/bin/chromium'), args=['--no-sandbox'])
+        for touch in (False, True):
+            run(b, base, touch)
+        b.close()
+    server.shutdown(); print('map zoom OK')

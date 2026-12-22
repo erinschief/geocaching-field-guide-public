@@ -1,0 +1,130 @@
+"""On-demand private GitHub save sync: push, pull, stale-SHA guard, large-blob fallback, secret isolation, disconnect.
+Run: python tests/test_github_sync.py (requires playwright; CHROMIUM_PATH defaults to /usr/bin/chromium)."""
+import base64, functools, http.server, json, os, sys, threading
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+sys.path.insert(0, str(Path(__file__).parent))
+from test_plan_map import fixture, QuietServer, ROOT
+
+
+def main(browser, origin):
+    remote = {'exists': False, 'sha': '', 'content_b64': '', 'large_mode': False}
+    requests = []
+
+    def handle_route(route):
+        url = route.request.url
+        if url.startswith(origin):
+            return route.continue_()
+        if not url.startswith('https://api.github.com/'):
+            return route.abort()
+        method = route.request.method
+        auth = route.request.headers.get('authorization', '')
+        requests.append((method, url, auth))
+        if auth != 'Bearer github_pat_TEST_SECRET_12345':
+            return route.fulfill(status=401, content_type='application/json', body=json.dumps({'message': 'Bad credentials'}))
+        if '/git/blobs/' in url and method == 'GET':
+            return route.fulfill(status=200, content_type='application/json', body=json.dumps({'sha': remote['sha'], 'encoding': 'base64', 'content': remote['content_b64']}))
+        if '/contents/' in url and method == 'GET':
+            if not remote['exists']:
+                return route.fulfill(status=404, content_type='application/json', body=json.dumps({'message': 'Not Found'}))
+            return route.fulfill(status=200, content_type='application/json', body=json.dumps({
+                'sha': remote['sha'],
+                'encoding': 'base64',
+                'content': '' if remote['large_mode'] else remote['content_b64'],
+                'size': len(remote['content_b64'])
+            }))
+        if '/contents/' in url and method == 'PUT':
+            body = json.loads(route.request.post_data)
+            if remote['exists'] and body.get('sha') != remote['sha']:
+                return route.fulfill(status=409, content_type='application/json', body=json.dumps({'message': 'SHA mismatch'}))
+            remote['exists'] = True
+            remote['content_b64'] = body['content']
+            remote['sha'] = 'sha_' + str(len(requests))
+            return route.fulfill(status=200, content_type='application/json', body=json.dumps({'content': {'sha': remote['sha']}}))
+        return route.abort()
+
+    ctx = browser.new_context(viewport={'width': 900, 'height': 900}, reduced_motion='reduce')
+    ctx.route('**/*', handle_route)
+    page = ctx.new_page(); errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    data = fixture()
+    data['ui']['tab'] = 'data'
+    data['ui']['cartoKey'] = 'carto_private_key_ok'
+    page.goto(origin); page.evaluate('(d)=>localStorage.setItem("gfs2",JSON.stringify(d))', data); page.reload()
+
+    # 0. Nothing syncs automatically on load
+    assert requests == [], requests
+
+    # 1. Configure connection and verify secret isolation
+    page.locator('#gh-repo').fill('erinschief/private-saves')
+    page.locator('#gh-branch').fill('main')
+    page.locator('#gh-path').fill('geocache-field-save.json')
+    page.locator('#gh-token').fill('github_pat_TEST_SECRET_12345')
+    page.locator('[data-act="gh-save"]').click()
+    page.wait_for_timeout(100)
+    assert requests == [], 'Saving config must not trigger network requests'
+    assert 'github_pat_TEST_SECRET_12345' not in page.evaluate("localStorage.getItem('gfs2')")
+    assert 'github_pat_TEST_SECRET_12345' not in page.evaluate("JSON.stringify(buildSave('all'))")
+
+    # 2. Push to new remote file (with an attached image)
+    page.evaluate("""async ()=>{
+      const cv=document.createElement('canvas');cv.width=32;cv.height=32;const g=cv.getContext('2d');g.fillStyle='#0e8a4e';g.fillRect(0,0,32,32);
+      await imgPut('img_sync', await new Promise(r=>cv.toBlob(r,'image/png')));
+      C('GCONE').images=[{id:'img_sync', name:'pin.png', caption:'', kind:'', qid:'', w:32, h:32}];
+      save();
+    }""")
+    page.locator('[data-act="gh-push"]').click()
+    page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('Pushed')")
+    assert remote['exists'] and remote['sha']
+    pushed_text = base64.b64decode(remote['content_b64']).decode('utf-8')
+    assert 'github_pat_TEST_SECRET_12345' not in pushed_text, 'Token must never be pushed!'
+    pushed = json.loads(pushed_text)
+    assert pushed['version'] == 3
+    assert pushed['settings']['apiKeys']['carto'] == 'carto_private_key_ok'
+    assert any(im.get('data', '').startswith('data:image/png;base64,') for c in pushed['caches'] for im in c.get('images', []))
+
+    # 3. Stale SHA protection: simulate another device updating the remote file
+    pushed['caches'].append({
+        'code': 'GCREMOTE', 'name': 'From Laptop', 'type': 'Traditional',
+        'lat': 38.95, 'lon': -77.10, 'coords': 'N 38 57.000 W 077 06.000',
+        'description': 'Added on laptop', 'stages': [], 'questions': [], 'images': [], 'waypoints': [], 'links': [], 'policy': []
+    })
+    remote['content_b64'] = base64.b64encode(json.dumps(pushed).encode('utf-8')).decode('ascii')
+    remote['sha'] = 'sha_remote_newer'
+    remote['large_mode'] = True  # also exercise >1 MB git/blobs fallback!
+
+    puts_before = sum(1 for m, _, _ in requests if m == 'PUT')
+    page.locator('[data-act="gh-push"]').click()
+    page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('Pull from GitHub first')")
+    puts_after = sum(1 for m, _, _ in requests if m == 'PUT')
+    assert puts_after == puts_before, 'Stale push must not send PUT'
+
+    # 4. Pull merges the remote cache (via git/blobs fallback) and updates lastSha
+    page.locator('[data-act="gh-pull"]').click()
+    page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('Pulled')")
+    assert page.evaluate("!!C('GCREMOTE')")
+    assert any('/git/blobs/sha_remote_newer' in u for _, u, _ in requests)
+
+    # 5. Now push succeeds with the updated SHA
+    page.locator('[data-act="gh-push"]').click()
+    page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('Pushed')")
+    assert sum(1 for m, _, _ in requests if m == 'PUT') == puts_before + 1
+
+    # 6. Disconnect erases credentials
+    page.locator('[data-act="gh-disconnect"]').click()
+    page.wait_for_timeout(100)
+    assert page.evaluate("localStorage.getItem('gfs2:gh')") is None
+    assert page.locator('[data-act="gh-push"]').is_disabled()
+
+    assert not errors, errors
+    ctx.close()
+
+
+if __name__ == '__main__':
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(QuietServer, directory=str(ROOT)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f'http://127.0.0.1:{server.server_port}/index.html'
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH', '/usr/bin/chromium'), args=['--no-sandbox'])
+        main(b, base.rsplit('/', 1)[0]); b.close()
+    server.shutdown(); print('github sync OK')

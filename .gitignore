@@ -1,0 +1,9 @@
+# Local login state and private save exports — never commit to the public repo
+geocaching_state.json
+geocache-*.json
+geocache-*.json.gz
+*.json.gz
+
+__pycache__/
+*.pyc
+.DS_Store

@@ -3,6 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="theme-color" content="#0e8a4e">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Field Guide">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Geocache Field Guide</title>
 <style>
@@ -72,7 +78,7 @@ h3{font-size:14px;margin:10px 0 2px;color:var(--muted);text-transform:uppercase;
 details{margin:8px 0}
 summary{cursor:pointer;font-weight:600;font-size:14px;padding:4px 0}
 .desc{white-space:pre-wrap;font-size:14px;max-height:min(38vh,260px);overflow-y:auto;overflow-wrap:anywhere;padding:8px 10px;margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--bg);-webkit-overflow-scrolling:touch}
-.task{margin:12px 0}
+.stageqs{margin-top:8px}.task{margin:12px 0}
 .task .q{display:flex;gap:8px;font-size:15px;font-weight:600;margin-bottom:5px}
 .task .q span.n{flex:0 0 22px;color:var(--accent)}
 .task .qanswer{margin-left:30px}
@@ -291,9 +297,12 @@ details.menu[open]>summary{color:var(--text)}
 .modal.vwm{background:#000}
 .vw{position:fixed;inset:0;display:flex;flex-direction:column;color:#fff;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
 .vwbar{display:flex;gap:10px;align-items:center;padding:10px 12px}.vwbar b{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.vwbar span{opacity:.7;font-size:13px}
+.vwbar .vwx{display:grid;place-items:center;width:44px;height:44px;margin:-6px -6px -6px 0;background:none;border:0;color:#fff;border-radius:50%;cursor:pointer}.vwbar .vwx:active{background:rgba(255,255,255,.18)}
 .vwstage{flex:1;position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;background:#111}
-.vwstage img{position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;-webkit-user-drag:none;pointer-events:none}
-.vwtools{display:flex;justify-content:space-between;order:2;padding:8px 12px 12px}.vwtools button{display:grid;place-items:center;min-width:48px;min-height:48px}.vwtools button[data-confirm]{background:#a62e25}
+.vwstage img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform-origin:50% 50%;-webkit-user-drag:none;pointer-events:none;will-change:transform}
+.vwstage img[hidden]{display:none}.vwmsg{position:absolute;inset:0;display:grid;place-items:center;color:#fff;padding:20px;text-align:center}.vwmsg[hidden]{display:none}
+.vwtools{display:flex;justify-content:space-between;order:2;padding:8px 12px 12px}.vwtools button{display:grid;place-items:center;min-width:48px;min-height:48px}
+.vwtools button.danger[data-confirm],.vwtools button.danger[data-confirm]:hover{background:#6b130d;border-color:#4a0d09;color:#fff}
 .vwtools button{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);color:#fff;border-radius:10px;padding:9px 9px;font:inherit;font-size:14px;cursor:pointer;min-width:38px}
 .vwtools button:disabled{opacity:.35}
 .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#16221b;color:#fff;border-radius:12px;padding:10px 14px;z-index:90;max-width:min(92vw,420px);font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
@@ -431,10 +440,10 @@ const hash = s => { let h = 5381; for (const ch of String(s)) h = ((h << 5) + h 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 
 /* ---------- storage ---------- */
-const freshDB = () => ({v: 2, caches: {}, trips: [], prog: {}, ui: {tab: 'field', scope: {k: 'unstarted'}, planScope: {k: 'all'}, fieldCache: null, planTrip: null, importDest: 'file', importMode: 'merge', lastExport: 0, decl: -10.1, north: 'true', mapProvider: 'simple', cartoKey: ''}});
+const freshDB = () => ({v: 3, caches: {}, trips: [], prog: {}, ui: {tab: 'field', scope: {k: 'unstarted'}, planScope: {k: 'all'}, fieldCache: null, planTrip: null, importDest: 'file', importMode: 'merge', lastExport: 0, decl: -10.1, north: 'true', mapProvider: 'simple', cartoKey: ''}});
 let DB = (() => {
   try { const r = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (r && r.v === 2) { const f = freshDB(); return Object.assign(f, r, {ui: Object.assign(f.ui, r.ui || {})}); } } catch (e) {}
+    if (r && (r.v === 2 || r.v === 3)) { const f = freshDB(); return Object.assign(f, r, {v: 3, ui: Object.assign(f.ui, r.ui || {})}); } } catch (e) {}
   return freshDB();
 })();
 let STORAGE_ERROR = '', saveTimer = null;
@@ -475,7 +484,7 @@ async function loadFromIndexedDB() {
     if (!globalThis.indexedDB) return;
     try { navigator.storage?.persist?.(); } catch (e) {}
     const raw = await dbRead(), r = raw && JSON.parse(raw);
-    if (r && r.v === 2 && (r._t || 0) > (DB._t || 0)) { const f = freshDB(); for (const k of Object.keys(UI)) delete UI[k]; DB = Object.assign(f, r); Object.assign(UI, freshDB().ui, r.ui || {}); DB.ui = UI; render(); }
+    if (r && (r.v === 2 || r.v === 3) && (r._t || 0) > (DB._t || 0)) { const f = freshDB(); for (const k of Object.keys(UI)) delete UI[k]; DB = Object.assign(f, r, {v: 3}); Object.assign(UI, freshDB().ui, r.ui || {}); DB.ui = UI; migrateAllCaches(); render(); }
     else if (!r || (r._t || 0) < (DB._t || 0) || (!r._t && Object.keys(DB.caches).length)) { if (Object.keys(DB.caches).length) dbMirror(JSON.stringify(DB)); }
   } catch (e) {}
 }
@@ -669,17 +678,19 @@ function normStages(arr) {
     if (seen.has(id)) throw Error('Duplicate stage identifier: '+id); seen.add(id);
     return {...s,
     id, title: String(s.title || 'Stage ' + (i + 1)), note: String(s.note || ''), desc: String(s.desc || ''),
-    inputs: (Array.isArray(s.inputs) ? s.inputs : []).map(d => ({...d, id: String(d.id || d.L || d.letters || ''), l: String(d.l || d.label || ''), L: String(d.L || d.letters || '').toUpperCase(), date: !!d.date, num: !!d.num, kind: String(d.kind || (d.text ? 'text' : '')), ph: String(d.ph || '')})),
+    inputs: (Array.isArray(s.inputs) ? s.inputs : []).map(d => ({...d, id: String(d.id || d.L || d.letters || ''), l: String(d.l || d.label || ''), L: String(d.L || d.letters || '').toUpperCase(), date: !!d.date, num: !!d.num, kind: String(d.kind || (d.text ? 'text' : '')), ph: String(d.ph || '')})).map(withOps),
+    questions: normQuestions(s.questions), no_location: !!s.no_location,
     choices: (Array.isArray(s.choices) ? s.choices : []).map((d, j) => ({id: String(d.id || 'c' + (j + 1)), label: String(d.label || d.answer || 'Option ' + (j + 1)), coords: String(d.coords || ''), note: String(d.note || '')})).filter(d => d.coords),
     N: String(s.N || ''), S: String(s.S || ''), W: String(s.W || ''), E: String(s.E || ''), coords: String(s.coords || ''),
     finalDetails: String(s.finalDetails || s.final_details || s.hide || s.hide_details || ''),
     checker: (Array.isArray(s.checker) ? s.checker : s.checker ? [s.checker] : []).map(x => typeof x === 'string' ? {label: /certitude/i.test(x) ? 'Certitude' : 'Coordinate checker', url: x} : ({label: String(x.label || 'Coordinate checker'), url: String(x.url || '')})).filter(x => x.url)}; });
 }
-const KNOWN = new Set(['code', 'gc', 'gc_code', 'name', 'title', 'type', 'cache_type', 'url', 'link', 'owner', 'coords', 'coords_text', 'coordinates', 'lat', 'lon', 'd', 't', 'difficulty', 'terrain', 'size', 'description', 'logging', 'logging_section', 'logging_requirements', 'photo', 'photo_required', 'photo_note', 'policy', 'policy_notes', 'questions', 'tasks', 'stages', 'checker', 'waypoints', 'images', 'hint', 'links', 'personal_note', 'personal_notes', 'auto_stages', 'extra', 'imported', 'source_record', 'stage_layout_version','owner_answers_required']);
+const KNOWN = new Set(['code', 'gc', 'gc_code', 'name', 'title', 'type', 'cache_type', 'url', 'link', 'owner', 'coords', 'coords_text', 'coordinates', 'lat', 'lon', 'd', 't', 'difficulty', 'terrain', 'size', 'description', 'logging', 'logging_section', 'logging_requirements', 'photo', 'photo_required', 'photo_note', 'policy', 'policy_notes', 'questions', 'tasks', 'stages', 'checker', 'waypoints', 'images', 'hint', 'links', 'personal_note', 'personal_notes', 'auto_stages', 'extra', 'imported', 'source_record', 'stage_layout_version','owner_answers_required','stage_questions_version']);
 let IMG_SINK = [];     // data-URL images found while importing; stored in IndexedDB after a successful import
 function checkerBadgeImage(im){let u=String(im?.url||'');const tail=u.split('/').pop();try{if(/^[0-9a-f]+$/i.test(tail)&&tail.length%2===0)u+=' '+tail.match(/../g).map(x=>String.fromCharCode(parseInt(x,16))).join('');}catch(_){}return /certitudes?\.(org|com)\/logo|certitude.*(?:badge|logo)/i.test(u);}
 function currentStageTitle(s){return String(s.title||'').split(/\s*(?:→|->)\s*/)[0];}
-function stageLocationHTML(code,i){const c=C(code),s=c.stages[i],loc=stageLoc(code,i);return `<div class="nu"><div><small>${loc?esc(dmText(loc.lat,loc.lon))+(loc.src?.includes('original not saved')?' · stored cache position; original not saved':''):'Location not confirmed'+(i===0 && c.extra?.coords_corrected?' — saved coordinates are corrected/solved; enter original coordinates below.':'')}</small></div>${loc?navBtns(loc.lat,loc.lon,currentStageTitle(s)):''}</div>`;}
+function stageExpectsLocation(c,i){const s=(c?.stages||[])[i];if(!s||s.no_location)return false;if(s.coords||s.N||s.S||s.offset||s.manual_coords||(s.choices||[]).length)return true;if((c.waypoints||[]).some(w=>wpStage(c,w)===i))return true;if(i===0)return c.lat!=null&&c.lon!=null||!!c.extra?.coords_corrected;const prev=c.stages[i-1];return !!(prev&&(prev.N||prev.S||prev.offset||prev.manual_coords||(prev.choices||[]).length));}
+function stageLocationHTML(code,i){const c=C(code),s=c.stages[i],loc=stageLoc(code,i);if(!loc&&!stageExpectsLocation(c,i))return '';return `<div class="nu"><div><small>${loc?esc(dmText(loc.lat,loc.lon))+(loc.src?.includes('original not saved')?' · stored cache position; original not saved':''):'Location not confirmed'+(i===0 && c.extra?.coords_corrected?' — saved coordinates are corrected/solved; enter original coordinates below.':'')}</small></div>${loc?navBtns(loc.lat,loc.lon,currentStageTitle(s)):''}</div>`;}
 function normImages(arr) {
   if (!Array.isArray(arr)) return [];
   return arr.filter(x=>!checkerBadgeImage(typeof x==='string'?{url:x}:x)).map((x, i) => {
@@ -759,6 +770,7 @@ function normalizeRecord(x, keyHint) {
   if(x.original_coords)rec.original_coords=String(x.original_coords);
   if(x.corrected_coords)rec.corrected_coords=String(x.corrected_coords);
   if(x.stage_layout_version!=null)rec.stage_layout_version=x.stage_layout_version;
+  if(x.stage_questions_version!=null)rec.stage_questions_version=x.stage_questions_version;
   rec.source_record = structuredClone(x.source_record || x); delete rec.source_record.source_record; (rec.source_record.images || []).forEach(im => { if (im && typeof im === 'object') delete im.data; });
   return rec;
 }
@@ -793,7 +805,21 @@ function mergeRecord(old, inc) {
     return merged;
   };
   if ((old.images || []).length || (inc.images || []).length) { const m = new Map(); (old.images || []).concat(inc.images || []).forEach(im => m.set(im.id, mergeItem(m.get(im.id), im))); out.images = [...m.values()]; }
-  Object.keys(inc).forEach(k => { const v = inc[k]; if (k === 'imported' || k === 'extra' || k === 'images' || v == null || v === '' || (Array.isArray(v) && !v.length)) return; if (k === 'photo' && (v.status === 'none' || v.status === 'unknown') && !(v.evidence || []).length) return; if (k === 'waypoints' && Array.isArray(v) && Array.isArray(old[k])) { out[k]=mergeWaypoints(old[k],v); return; } if (Array.isArray(v) && Array.isArray(old[k]) && ['questions','stages','links','policy','checker'].includes(k)) { const id = x => x?.id || x?.url || JSON.stringify(x); const m = new Map(old[k].map(x => [id(x), x])); v.forEach(x => m.set(id(x), typeof x === 'object' && x ? mergeItem(m.get(id(x)), x) : x)); out[k] = [...m.values()]; } else out[k] = v; });
+  const mergeList = (prevList, nextList) => { const id = x => x?.id || x?.url || JSON.stringify(x); const m = new Map((prevList || []).map(x => [id(x), x])); (nextList || []).forEach(x => m.set(id(x), typeof x === 'object' && x ? mergeItem(m.get(id(x)), x) : x)); return [...m.values()]; };
+  Object.keys(inc).forEach(k => { const v = inc[k]; if (k === 'imported' || k === 'extra' || k === 'images' || v == null || v === '' || (Array.isArray(v) && !v.length)) return; if (k === 'photo' && (v.status === 'none' || v.status === 'unknown') && !(v.evidence || []).length) return; if (k === 'waypoints' && Array.isArray(v) && Array.isArray(old[k])) { out[k]=mergeWaypoints(old[k],v); return; } if (k === 'stages' && Array.isArray(v) && Array.isArray(old[k])) { const id = x => x?.id || JSON.stringify(x); const m = new Map(old[k].map(x => [id(x), x])); v.forEach(x => { const prev = m.get(id(x)); const merged = mergeItem(prev, x); if (prev && Array.isArray(prev.questions) && Array.isArray(x.questions) && x.questions.length) merged.questions = mergeList(prev.questions, x.questions); m.set(id(x), merged); }); out[k] = [...m.values()]; return; } if (Array.isArray(v) && Array.isArray(old[k]) && ['questions','links','policy','checker'].includes(k)) { out[k] = mergeList(old[k], v); } else out[k] = v; });
+  // If an older partial import provides top-level questions whose IDs already live inside stages, merge them in place.
+  if (Array.isArray(out.questions) && out.questions.length && Array.isArray(out.stages) && out.stages.some(st => (st.questions || []).length)) {
+    const rest = [];
+    for (const q of out.questions) {
+      let hit = false;
+      for (const st of out.stages) {
+        const idx = (st.questions || []).findIndex(sq => sq.id === q.id);
+        if (idx >= 0) { st.questions[idx] = mergeItem(st.questions[idx], q); hit = true; break; }
+      }
+      if (!hit) rest.push(q);
+    }
+    out.questions = rest;
+  }
   return out;
 }
 function remapAnswers(code, oldQs, newQs) {
@@ -812,7 +838,7 @@ async function importSave(text, o) {
   if(Array.isArray(d?.conflicts) && d.conflicts.some(c=>!Array.isArray(c.path)||!c.path.length||c.path.some(k=>typeof k!=='string'||['__proto__','constructor','prototype'].includes(k))))return {ok:false,msg:'Invalid recovery conflict path; nothing changed.'};
   if (d?.format === 'geocache-field-images') return importImagePack(d);
   if (d?.format && d.format !== 'geocache-field-save') return {ok: false, msg: 'This is a different save format; nothing changed.'};
-  if (d?.version && d.version > 2) return {ok: false, msg: 'This save uses a newer version. Update the site before importing; nothing changed.'};
+  if (d?.version && d.version > 3) return {ok: false, msg: 'This save uses a newer version. Update the site before importing; nothing changed.'};
   let recs = [], keyed = [];
   if (Array.isArray(d)) recs = d.map(r => [r, '']);
   else if (d && d.cache) recs = [[d.cache, '']];
@@ -834,7 +860,7 @@ async function importSave(text, o) {
       if (layoutUpgraded) upgradedFrom.set(n.code, preUpgradeStages);
       const old = C(n.code);
       if (!(old && (old.stages || []).length)) autoStages(n);
-      if (old) { archiveCache(old, n); const m = mergeRecord(old, n); remapStageInputs(n.code,old.stages,m.stages); if (n.questions.length) remapAnswers(n.code, old.questions || [], m.questions); DB.caches[n.code] = m; updated.push(n.code); }
+      if (old) { archiveCache(old, n); const m = mergeRecord(old, n); remapStageInputs(n.code,old.stages,m.stages); if (n.questions.length || (n.stages||[]).some(s=>(s.questions||[]).length)) remapAnswers(n.code, allStageQuestionsOf(old).map(x=>x.q).concat(old.questions || []), allStageQuestionsOf(m).map(x=>x.q).concat(m.questions || [])); DB.caches[n.code] = m; updated.push(n.code); }
       else { n.name = n.name || n.code; n.type = n.type || 'Other'; n.url = n.url || (/^GC[0-9A-Z]+$/.test(n.code) ? 'https://coord.info/' + n.code : ''); DB.caches[n.code] = n; added.push(n.code); }
       touched.push(n.code);
     });
@@ -870,6 +896,7 @@ async function importSave(text, o) {
         if (upgradedFrom.has(c)) remapStageInputs(c, upgradedFrom.get(c), DB.caches[c].stages);
       } else mergeProg(c, p);
     });
+    touched.forEach(code => { const c = C(code); if (c) migrateCacheQuestions(c, DB.prog[code]); });
     touched.forEach(recognizeFinal);
   } catch (e) { restoreDB(snap); IMG_SINK = []; return {ok: false, msg: 'Import failed, nothing changed — ' + e.message}; }
   if (landing || touched.length) UI.fieldCache = null;
@@ -880,19 +907,47 @@ async function importSave(text, o) {
   save();
   return {ok: true, msg: `Added ${added.length}, updated ${updated.length}` + (skipped ? `, skipped ${skipped}` : '') + (nImg ? ` · ${nImg} image${nImg > 1 ? 's' : ''} stored` : '') + (temporaryImages?` · ${temporaryImages} images temporary; export before closing`:'') + ` · library now ${Object.keys(DB.caches).length} caches · Field is showing “${scopeName()}”`};
 }
+const SAVE_SCHEMA = {"questions": ["id", "n", "title", "prompt", "location", "context", "instructions", "type", "options", "answerFields", "unit", "send"], "questionTypes": ["text", "textarea", "number", "choice", "confirmation", "image"], "stages": ["id", "title", "note", "desc", "no_location", "inputs", "questions", "choices", "N", "S", "W", "E", "coords", "offset", "checks", "manual_coords", "finalDetails", "checker"], "stageInputs": ["id", "l", "L", "kind", "num", "date", "ph", "ops", "transform"], "waypoints": ["id", "prefix", "name", "type", "code", "coords", "lat", "lon", "note", "stage"], "progress": ["ans", "notes", "st", "solved", "use_saved_final"], "stageProgress": ["in", "done", "base", "original", "solved"], "cacheExtras": ["personal_note", "links", "images", "hint", "checker"]};
 const MODEL_PROCESSING_GUIDE = {
-  purpose: 'Turn scraped facts into a complete, field-ready Geocache Field Guide save while preserving all caches, lists, progress, answers, personal notes, images and settings.',
-  rules: [
-    'Preserve full descriptions and source facts. Never invent missing cache details or coordinates.',
-    'Create stable question ids and complete prompts with the location, object, action, subparts, examples, units and ambiguity-resolving details so the full description is rarely needed.',
-    'Use question type image for required photo tasks. Its exported answer is: Photo will be attached to log!',
-    'Keep two areas separate: stages are the steps you solve to reach the final location (inputs, formulas, checkers); questions are only what must be answered/sent at the end (EarthCache or owner-verification questions, final photos). Never put the same item in both.',
-    'Convert each Multi or Puzzle step into an interactive stage. Use descriptive input labels rather than Value of A, preserve formulas exactly, and mark the last calculated coordinates as the final location.',
-    'Put each variable input on the stage where the observation is made. Earlier-stage variables are automatically available to later formulas; do not duplicate every input on the final stage.',
-    'Associate waypoints with stable stage ids using waypoint.stage. Keep notes and unknown waypoint fields even if coordinates are unavailable; preserve raw observations, transformations, offset bases, checker results and stage progress.',
-    'Put final-container or hide information in finalDetails and attach checker links to the applicable stage.',
-    'Keep premium notes in personal_note and retain unknown fields rather than discarding them.',
-    'Return valid geocache-field-save version 2 JSON and retain schema and model_processing_guide.'
+  "purpose": "Turn scraped facts into a complete, field-ready Geocache Field Guide save while preserving all caches, lists, progress, answers, personal notes, images and settings.",
+  "rules": [
+    "Preserve full descriptions and source facts. Never invent missing cache details or coordinates.",
+    "Use ONE unified stages system for all progressive steps and questions. Leave top-level questions empty ([]). Put owner-verification, EarthCache, Virtual and required-photo questions inside stage.questions on the stage where they are answered.",
+    "Never duplicate an item across stages or between inputs and questions: values that feed coordinate formulas or puzzle steps go in stage.inputs; answers sent to the cache owner go in stage.questions. Never put the same item in both.",
+    "A stage may have no location (set no_location: true when a stage is answered anywhere or has no coordinates) and may hold multiple questions (e.g. an EarthCache with several stops and 2-3 questions per stop). All stage.questions compile in order for Copy answers / Send to owner.",
+    "Create stable question ids and complete prompts with the location, object, action, subparts, examples, units and ambiguity-resolving details so the full description is rarely needed. Use type image for required photo tasks (exported as: Photo will be attached to log!).",
+    "Convert each Multi or Puzzle step into an interactive stage. Use descriptive input labels rather than Value of A, preserve formulas exactly, and mark the last calculated coordinates as the final location.",
+    "When a listing instructs math or text operations on an observed value before using it in a formula, attach ops to the input (e.g. \"ops\": [\"×2\", \"+3\"]). Supported ops: +N, -N, ×N, ÷N, digit sum, last N, letters, alphabet, count <char>. The app shows the step-by-step calculation under the field and uses the calculated result in later stages and formulas.",
+    "Put each variable input on the stage where the observation is made. Earlier-stage variables are automatically available to later formulas; do not duplicate every input on the final stage.",
+    "Associate waypoints with stable stage ids using waypoint.stage. Keep notes and unknown waypoint fields even if coordinates are unavailable; preserve raw observations, ops/transformations, offset bases, checker results and stage progress.",
+    "Put final-container or hide information in finalDetails and attach checker links to the applicable stage.",
+    "Keep premium notes in personal_note and retain unknown fields rather than discarding them.",
+    "Return valid geocache-field-save version 3 JSON and retain schema and model_processing_guide."
+  ],
+  "stage_input_examples": [
+    {
+      "l": "Look behind the sculpture and count the arrows pointing from the red dot to get A.",
+      "L": "A",
+      "num": true
+    },
+    {
+      "l": "Count the steps, multiply by 2, then add 3 to get B.",
+      "L": "B",
+      "num": true,
+      "ops": [
+        "×2",
+        "+3"
+      ]
+    },
+    {
+      "l": "Read the four-digit year on the plaque; its digits fill A through D.",
+      "L": "ABCD"
+    },
+    {
+      "l": "Record the words shown beneath the image for the checker.",
+      "L": "",
+      "kind": "text"
+    }
   ]
 };
 function buildSave(scope) {
@@ -907,8 +962,8 @@ function buildSave(scope) {
   const media=all?DB.mediaArchive||[]:(DB.mediaArchive||[]).filter(im=>imageIds.has(im.id)||imageIds.has(im.original_id)||(im.cache_codes||[]).some(code=>selected.has(code))).map(im=>({...im,...(Array.isArray(im.cache_codes)?{cache_codes:im.cache_codes.filter(code=>selected.has(code))}:{})}));
   for(const im of media)imageIds.add(im.id);
   const payloads=all?DB.image_payloads||{}:Object.fromEntries(Object.entries(DB.image_payloads||{}).filter(([id])=>imageIds.has(id)));
-  return {...(all?DB.envelope||{}:{}), media_archive: media, recovery, conflicts: all?DB.conflicts||[]:(DB.conflicts||[]).filter(c=>selected.has(c.code)), image_payloads: payloads, format: 'geocache-field-save', version: 2, exported: new Date().toISOString(),
-    schema: {questions: ['id', 'n', 'title', 'prompt', 'location', 'context', 'instructions', 'type', 'options', 'answerFields', 'final'], questionTypes: ['text', 'textarea', 'number', 'choice', 'confirmation', 'image'], stages: ['id', 'title', 'note', 'desc', 'inputs', 'choices', 'N', 'S', 'W', 'E', 'coords', 'offset', 'checks', 'manual_coords', 'owner_answers', 'finalDetails', 'checker'], stageInputs: ['id','l','L','kind','num','ph','transform'], waypoints: ['id','prefix','name','type','code','coords','lat','lon','note','stage'], progress: ['ans','notes','st','solved','use_saved_final'], stageProgress: ['in','done','base','original','solved'], cacheExtras: ['personal_note', 'links', 'images', 'hint', 'checker']},
+  return {...(all?DB.envelope||{}:{}), media_archive: media, recovery, conflicts: all?DB.conflicts||[]:(DB.conflicts||[]).filter(c=>selected.has(c.code)), image_payloads: payloads, format: 'geocache-field-save', version: 3, exported: new Date().toISOString(),
+    schema: SAVE_SCHEMA,
     model_processing_guide: MODEL_PROCESSING_GUIDE,
     settings: {north: UI.north || 'true', decl: DECL(), mapProvider: UI.mapProvider || 'simple', apiKeys: {carto: UI.cartoKey || ''}},
     caches: codes.map(c => DB.caches[c]), trips: trips.map(t => ({id: t.id, name: t.name, emoji: t.emoji || '', codes: t.codes.filter(c => codes.includes(c))})), prog: p};
@@ -918,16 +973,148 @@ function downloadJSON(text, name) {
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 500);
 }
 
-/* ---------- derived state ---------- */
-/* A cache has two separate answer areas: Stages (solve steps that lead to the final location) and Final questions
-   (owner / EarthCache questions answered at the end). Questions that merely duplicate stage inputs are hidden. */
-function solveStages(c){return (c?.stages||[]).filter(s=>!isOwnerAnswerStage(c,s));}
-function isFinalQuestion(c,q){
-  if(q.final===true||q.stage_input===false)return true;
-  if(q.final===false||q.stage_input===true)return false;
-  return !solveStages(c).some(s=>(s.inputs||[]).length);
+/* ---------- derived state & unified stages/questions ---------- */
+/* Every cache uses a single progressive-input system: stages. A stage may have optional location,
+   coordinate/puzzle inputs, and/or questions to send to the cache owner. Top-level questions and
+   legacy owner_answers stages migrate losslessly into stage.questions. */
+let MIGRATION_REPORT = null;
+function allStageQuestionsOf(c) {
+  if (!c) return [];
+  const out = [];
+  (c.stages || []).forEach((stage, stageIndex) => {
+    (stage.questions || []).forEach((q, qIndex) => out.push({stage, q, stageIndex, qIndex}));
+  });
+  return out;
 }
-function qList(code){const c=C(code);return (c?.questions||[]).filter(q=>isFinalQuestion(c,q));}
+function findQuestion(code, qid) {
+  const c = C(code); if (!c) return null;
+  for (const stage of c.stages || []) {
+    const idx = (stage.questions || []).findIndex(q => q.id === qid);
+    if (idx >= 0) return {stage, q: stage.questions[idx], index: idx};
+  }
+  const idx = (c.questions || []).findIndex(q => q.id === qid);
+  if (idx >= 0) return {stage: null, q: c.questions[idx], index: idx};
+  return null;
+}
+function solveStages(c) { return c?.stages || []; }
+function isFinalQuestion(c, q) {
+  if (q.final === true || q.stage_input === false) return true;
+  if (q.final === false || q.stage_input === true) return false;
+  return !(c?.stages || []).some(s => !isOwnerAnswerStage(c, s) && (s.inputs || []).length);
+}
+function qList(code) {
+  const c = C(code); if (!c) return [];
+  if (isMetroTour(code)) return c.questions || [];
+  const stageQs = allStageQuestionsOf(c).map(x => x.q);
+  if (stageQs.length) return stageQs;
+  return (c.questions || []).filter(q => isFinalQuestion(c, q));
+}
+function migrateCacheQuestions(c, p) {
+  if (!c || isMetroTour(c.code)) return null;
+  const legacyOwnerStages = (c.stages || []).filter(s => isOwnerAnswerStage(c, s) && (s.inputs || []).length > 0);
+  const topAll = Array.isArray(c.questions) ? c.questions : [];
+  if (!topAll.length && !legacyOwnerStages.length) {
+    if (!c.stage_questions_version) c.stage_questions_version = 1;
+    return null;
+  }
+  const preSnap = structuredClone(c);
+  const preProg = p ? structuredClone(p) : null;
+  const existingAns = p?.ans || {};
+  const hasVal = v => v != null && (typeof v === 'object' ? Object.values(v).some(x => String(x ?? '').trim() !== '') : String(v).trim() !== '');
+  // Preserve every top-level question that is a final question OR has a saved answer or attached photo.
+  const keepTop = topAll.filter(q => (q.final !== false && q.stage_input !== true) || hasVal(existingAns[q.id]) || (c.images || []).some(im => im.qid === q.id));
+  const preMatchedImgQids = new Set((c.images || []).map(im => im.qid).filter(qid => qid && (topAll.some(q => q.id === qid) || allStageQuestionsOf(c).some(x => x.q.id === qid))));
+  const preAnsKeys = Object.keys(existingAns).filter(k => hasVal(existingAns[k]));
+  let movedQuestions = 0, convertedOwner = 0, preservedAnswers = 0;
+  try {
+    // Archive pre-migration record into DB.recovery for safety.
+    DB.recovery = DB.recovery || {};
+    const recArr = DB.recovery[c.code] || (DB.recovery[c.code] = []);
+    const recEntry = {archived: new Date().toISOString(), reason: 'stage-questions-migration', record: preSnap};
+    if (!recArr.some(x => jsonEqual(x.record, preSnap))) recArr.push(recEntry);
+    c.stages = Array.isArray(c.stages) ? c.stages : [];
+    const usedQids = new Set(allStageQuestionsOf(c).map(x => x.q.id));
+    // 1. Convert legacy owner_answers stage inputs into stage questions.
+    for (const s of legacyOwnerStages) {
+      s.questions = Array.isArray(s.questions) ? s.questions : [];
+      (s.inputs || []).forEach((def, j) => {
+        let qid = 'q_' + s.id + '_' + (def.id || j);
+        while (usedQids.has(qid)) qid = 'q' + uid();
+        usedQids.add(qid);
+        s.questions.push({id: qid, n: '', title: '', prompt: def.l || ('Question ' + (j + 1)), type: 'textarea', location: '', context: '', instructions: '', options: [], answerFields: [], send: true});
+        const oldVal = p?.st?.[s.id]?.in?.[j];
+        if (hasVal(oldVal)) {
+          const targetProg = p || PR(c.code);
+          targetProg.ans = targetProg.ans || {};
+          if (!hasVal(targetProg.ans[qid])) targetProg.ans[qid] = typeof oldVal === 'object' ? (oldVal.value ?? oldVal.legacy ?? '') : String(oldVal);
+          preservedAnswers++;
+        }
+        convertedOwner++;
+      });
+      s.inputs = [];
+      delete s.owner_answers;
+      if (!s.coords && !s.N && !s.S && !s.offset && !(s.choices || []).length && !s.manual_coords) s.no_location = true;
+    }
+    // 2. Move top-level questions into a stage.
+    if (keepTop.length) {
+      let target = null;
+      const last = c.stages.at(-1);
+      if (!c.stages.length) {
+        target = {id: 's1', title: 'Questions', note: '', desc: '', no_location: c.lat == null && c.lon == null, inputs: [], questions: [], choices: [], N: '', S: '', W: '', E: '', coords: '', finalDetails: '', checker: []};
+        c.stages.push(target);
+      } else if (last && !last.coords && !last.N && !last.S && !last.offset && !(last.choices || []).length && !last.manual_coords && !(last.inputs || []).length) {
+        target = last;
+      } else {
+        let sid = 's_questions';
+        while (c.stages.some(s => s.id === sid)) sid = 's_' + uid();
+        target = {id: sid, title: 'Final questions', note: '', desc: '', no_location: true, inputs: [], questions: [], choices: [], N: '', S: '', W: '', E: '', coords: '', finalDetails: '', checker: []};
+        c.stages.push(target);
+      }
+      target.questions = Array.isArray(target.questions) ? target.questions : [];
+      for (const q of keepTop) {
+        if (usedQids.has(q.id)) continue;
+        usedQids.add(q.id);
+        target.questions.push({...q, send: q.send !== false});
+        if (hasVal(existingAns[q.id])) preservedAnswers++;
+        movedQuestions++;
+      }
+    }
+    c.questions = [];
+    c.stage_questions_version = 1;
+    // 3. Zero-loss verification.
+    const postQids = new Set(allStageQuestionsOf(c).map(x => x.q.id));
+    for (const q of keepTop) if (!postQids.has(q.id)) throw Error('Migration lost question ' + q.id);
+    for (const qid of preMatchedImgQids) if (!postQids.has(qid)) throw Error('Migration broke photo link ' + qid);
+    for (const k of preAnsKeys) if (!hasVal((DB.prog[c.code]?.ans || p?.ans || {})[k])) throw Error('Migration lost answer ' + k);
+    return {code: c.code, movedQuestions, convertedOwner, preservedAnswers};
+  } catch (err) {
+    Object.assign(c, preSnap);
+    if (preProg && p) Object.assign(p, preProg);
+    throw err;
+  }
+}
+function migrateAllCaches() {
+  const details = [];
+  for (const c of Object.values(DB.caches || {})) {
+    try {
+      const r = migrateCacheQuestions(c, DB.prog[c.code]);
+      if (r) details.push(r);
+    } catch (err) {
+      toast('Could not migrate ' + c.code + ': ' + err.message);
+    }
+  }
+  if (details.length) {
+    MIGRATION_REPORT = {
+      at: new Date().toISOString(),
+      caches: details.length,
+      questions: details.reduce((a, x) => a + x.movedQuestions + x.convertedOwner, 0),
+      answers: details.reduce((a, x) => a + x.preservedAnswers, 0),
+      details
+    };
+    save();
+  }
+  return MIGRATION_REPORT;
+}
 const needsAnswers = c => !isMetroTour(c.code) && (['Virtual', 'EarthCache'].includes(c.type) || qList(c.code).length > 0 || ownerStageAnswers(c.code).length > 0);
 function answerFilled(q, v) { if (q.type === 'image') return v === 'Photo will be attached to log!' || (C(q._code || '')?.images || []).some(im => im.qid === q.id); if (typeof v === 'object' && v) { const fields = q.answerFields || []; return fields.length ? fields.every(f => String(v[f.id] ?? '').trim().length > 0) : Object.values(v).some(x => String(x ?? '').trim()); } return String(v ?? '').trim().length > 0; }
 function answered(code) { if(isMetroTour(code))return metroCount(); const a = prog(code).ans || {}; return qList(code).filter(q => { q._code = code; const yes = answerFilled(q, a[q.id]); delete q._code; return yes; }).length; }
@@ -1050,6 +1237,36 @@ function checkersOf(c) {
             "A | num"   one variable holding a whole number (any length, may be negative or decimal)
    Formulas (N / S / W / E): letters = variables, "(…)" groups = arithmetic with + - * / % and nested ( ),
             anything else is copied literally.  e.g.  38.52.(A+B)(C*2)   or   N 38 52.(A+B+C)   */
+/* Arithmetic / text operations applied to one input before its value is used (the "calc:" line).
+   "47" with ops ["×2","+3"] gives 97. Stored on the input as def.ops; def.transform is derived from it. */
+const OP_SYM={add:'+',subtract:'-',multiply:'×',divide:'÷'};
+const OP_HELP='+3, -3, ×2, ÷2, digit sum, last 2, letters, alphabet or count e';
+function parseOp(src){
+  if(src&&typeof src==='object'){
+    const op=String(src.op||''),n=+src.value;
+    if(OP_SYM[op])return isFinite(n)&&!(op==='divide'&&n===0)?{op,value:n}:null;
+    if(op==='last')return {op,n:Math.max(1,Math.floor(+src.n||1))};
+    if(op==='count')return src.char?{op,char:String(src.char)[0]}:null;
+    return ['digitSum','letters','alphabet'].includes(op)?{op}:null;
+  }
+  const t=String(src??'').trim().replace(/\u2212/g,'-');
+  let m=t.match(/^([+\-×x÷\/*])\s*(-?(?:\d+(?:\.\d+)?|\.\d+))$/i);
+  if(m){const op={'+':'add','-':'subtract','×':'multiply','x':'multiply','*':'multiply','÷':'divide','/':'divide'}[m[1].toLowerCase()],value=parseFloat(m[2]);return op==='divide'&&value===0?null:{op,value};}
+  if(/^(?:digit ?sum|sum of digits)$/i.test(t))return {op:'digitSum'};
+  if(m=t.match(/^last(?:\s*(\d+))?(?:\s*digits?)?$/i))return {op:'last',n:Math.max(1,+m[1]||1)};
+  if(/^letters?(?: count)?$/i.test(t))return {op:'letters'};
+  if(/^alphabet(?: position)?$/i.test(t))return {op:'alphabet'};
+  if(m=t.match(/^count\s+(\S)$/i))return {op:'count',char:m[1]};
+  return null;
+}
+function formatOp(st){return OP_SYM[st.op]?OP_SYM[st.op]+fmtNum(st.value):st.op==='digitSum'?'digit sum':st.op==='last'?'last '+st.n:st.op==='count'?'count '+st.char:st.op;}
+function opsTransform(ops){return {kind:'pipeline',steps:ops.map(parseOp).filter(Boolean)};}
+function withOps(d){
+  if(!Array.isArray(d.ops))return d;
+  const steps=d.ops.map(parseOp).filter(Boolean);
+  if(!steps.length){const {transform,...rest}=d;return {...(d.transform?.kind==='pipeline'&&d.ops.length===0?rest:d),ops:[]};}
+  return {...d,ops:steps.map(formatOp),transform:{kind:'pipeline',steps}};
+}
 function rawCalculation(def,raw,M={}){
  if(raw&&typeof raw==='object'&&Object.hasOwn(raw,'legacy'))return {values:inputVals({...def,transform:null},raw.legacy),trace:'Previously saved calculated answer: '+raw.legacy+' (raw observation not recorded)'};
  const t=def.transform,parts=raw&&typeof raw==='object'?raw:{value:raw},v=String(parts.value??'').trim();let n=null,trace=[];
@@ -1072,9 +1289,9 @@ function rawCalculation(def,raw,M={}){
    else if(op==='alphabet')out=/^[A-Za-z]$/.test(String(current))?String(current).toUpperCase().charCodeAt(0)-64:/^\d+$/.test(String(current))?+current:null;
    else if(op==='digitDifference'&&/^\d{2}$/.test(String(current)))out=+current[0]-+current[1];
    else if(op==='yearDifference'&&/^\d{4}$/.test(String(current)))out=+current[0]+ +current[1]- +current[2]- +current[3];
-   else if(/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(String(current))) {const x=+current;out=op==='add'?x+step.value:op==='subtract'?x-step.value:op==='multiply'?x*step.value:op==='divide'&&step.value?x/step.value:null;}
+   else if(/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(String(current))) {const x=+current;out=op==='add'?x+step.value:op==='subtract'?x-step.value:op==='multiply'?x*step.value:op==='divide'&&step.value?x/step.value:null;if(out!=null)out=Math.round(out*1e6)/1e6;}
    if(out==null||out==='')return {values:{},trace:trace.join(' → ')+' → '+(op==='chooseDigit'?'choose which source digit (listing ambiguous)':'enter a valid '+op+' observation')};
-   current=out;const name=({digitSum:'sum of digits',chooseDigit:'selected digit',digitDifference:'first digit − second digit',yearDifference:'first + second − third − fourth',letters:'letter count',count:'count '+(step.char||''),last:'last '+(step.n||1)+' digit(s)'})[op]||op;trace.push(name+(step.position?' '+step.position:'')+(step.value!=null?' '+step.value:'')+' = '+out);
+   current=out;if(OP_SYM[op]){trace.push(OP_SYM[op]+fmtNum(step.value)+' = '+out);continue;}const name=({digitSum:'sum of digits',chooseDigit:'selected digit',digitDifference:'first digit − second digit',yearDifference:'first + second − third − fourth',letters:'letter count',count:'count '+(step.char||''),last:'last '+(step.n||1)+' digit(s)'})[op]||op;trace.push(name+(step.position?' '+step.position:'')+(step.value!=null?' '+step.value:'')+' = '+out);
   } n=Number(current);
  }
  if(n==null||!isFinite(n))return {values:{},trace:trace.join(' → ')+' — waiting for observations'};
@@ -1270,6 +1487,11 @@ function stageMissingAnswers(code,sid) {
   if(stage.choices?.length && !stage.choices.some(c=>c.id===values._choice))missing.push('Select an answer');
   if(stage.manual_coords && !parseLoc(state.solved))missing.push('Enter the returned / observed coordinates');
   if(stage.offset?.base==='manual' && !parseLoc(state.base||stage.offset.base_coords))missing.push('Enter original posted coordinates');
+  const ans = prog(code).ans || {};
+  (stage.questions || []).forEach((q, i) => {
+    q._code = code; const ok = answerFilled(q, ans[q.id]); delete q._code;
+    if (!ok) missing.push(q.title || q.prompt || ('Question ' + (i + 1)));
+  });
   return missing;
 }
 function updateStageCompletion(code,sid) {
@@ -1300,7 +1522,14 @@ function remapStageInputs(code, oldStages, newStages) {
       const source=sameStage.length===1?sameStage[0]:across.length===1?across[0]:null;
       const target=p.st[stage.id] || (p.st[stage.id]={in:{},done:false});target.in=target.in||{};
       const originalDef=(oldStages||[]).find(s=>s.id===stage.id)?.inputs?.[j];
-      const preserveValue=(value,prior)=>def.transform && !prior.transform && value!=null && typeof value!=='object'?{legacy:value}:value;
+      const preserveValue=(value,prior)=>{
+        if(def.transform && !prior.transform && value!=null && typeof value!=='object')return {legacy:value};
+        if(!def.transform && prior.transform && value && typeof value==='object'){  // calc removed: keep the calculated result as a plain answer
+          const r=rawCalculation(prior,value).values, out=(def.L||'').length>1?[...def.L].map(L=>r[L]).join(''):r[def.L];
+          return out==null||/undefined/.test(out)?'':String(out);
+        }
+        return value;
+      };
       if(originalDef && same(def,originalDef)){if(target.in[j]!==undefined)target.in[j]=preserveValue(target.in[j],originalDef);return;} // Includes intentional blank values.
       if(source)target.in[j]=preserveValue(source.value,source.def);
       else if(originalDef)delete target.in[j]; // Prior value remains in input_history.
@@ -1326,25 +1555,31 @@ function upgradeStageLayout(c) {
 }
 /* stage text format:  "# Title", "note:", "in: Label | ABCD [| date|num|text] [| placeholder]", "choice: Answer | coordinates [| note]", "N:" "S:" "W:" "E:", "coords:", "final:", "checker:" */
 function stagesToText(stages, includeIds = true) {
-  return (stages || []).map(s => ['# ' + s.title, includeIds && s.id && 'id: ' + s.id, s.note && 'note: ' + s.note.replace(/\n/g, ' '),
-    ...s.inputs.map(d => 'in: ' + [d.l, d.L].concat(d.kind === 'text' ? ['text', d.ph] : d.date ? ['date', d.ph] : d.num ? ['num', d.ph] : d.ph ? ['', d.ph] : []).join(' | ').replace(/( \| )+$/, '')),
+  return (stages || []).map(s => ['# ' + s.title, includeIds && s.id && 'id: ' + s.id, s.no_location && 'noloc: true', s.note && 'note: ' + s.note.replace(/\n/g, ' '),
+    ...s.inputs.flatMap(d => ['in: ' + [d.l, d.L].concat(d.kind === 'text' ? ['text', d.ph] : d.date ? ['date', d.ph] : d.num ? ['num', d.ph] : d.ph ? ['', d.ph] : []).join(' | ').replace(/( \| )+$/, '')].concat(d.ops?.length ? ['calc: ' + d.ops.join(', ')] : [])),
     ...(s.choices || []).map(d => 'choice: ' + [d.label, d.coords, d.note].filter(Boolean).join(' | ')),
     s.coords && 'coords: ' + s.coords, s.N && 'N: ' + s.N, s.S && 'S: ' + s.S, s.W && 'W: ' + s.W, s.E && 'E: ' + s.E,
     s.finalDetails && 'final: ' + s.finalDetails.replace(/\n/g, ' '), ...(s.checker || []).map(x => 'checker: ' + [x.label, x.url].join(' | '))].filter(Boolean).join('\n')).join('\n\n');
 }
 function textToStages(text, prev) {
   const out = []; let cur = null;
-  const mk = title => ({id: '', title, note: '', desc: '', inputs: [], choices: [], N: '', S: '', W: '', E: '', coords: '', finalDetails: '', checker: []});
+  const mk = title => ({id: '', title, note: '', desc: '', no_location: false, inputs: [], questions: [], choices: [], N: '', S: '', W: '', E: '', coords: '', finalDetails: '', checker: []});
   String(text).split('\n').forEach(line => {
     const t = line.trim(); if (!t) return;
     if (t[0] === '#') { cur = mk(t.replace(/^#+\s*/, '') || 'Stage'); out.push(cur); return; }
     if (!cur) { cur = mk('Stage 1'); out.push(cur); }
-    const m = t.match(/^(id|note|in|choice|coords|final|checker|N|S|W|E)\s*:\s*(.*)$/i); if (!m) return;
+    const m = t.match(/^(id|note|noloc|in|calc|q|choice|coords|final|checker|N|S|W|E)\s*:\s*(.*)$/i); if (!m) return;
     const k = m[1].toLowerCase(), v = m[2].trim();
-    if (k === 'id') cur.id = safeImportId(v,'stage'); else if (k === 'note') cur.note = v; else if (k === 'coords') cur.coords = v; else if (k === 'final') cur.finalDetails = v;
+    if (k === 'id') cur.id = safeImportId(v,'stage'); else if (k === 'noloc') cur.no_location = !/^(false|no|0)$/i.test(v); else if (k === 'note') cur.note = v; else if (k === 'q') { if (v) cur.questions.push({id: 'q' + uid(), n: '', title: '', prompt: v, type: 'text', location: '', context: '', instructions: '', options: [], answerFields: [], send: true}); } else if (k === 'coords') cur.coords = v; else if (k === 'final') cur.finalDetails = v;
     else if (k === 'checker') { const p = v.split('|').map(x => x.trim()); if (p.length === 1) cur.checker.push({label: /certitude/i.test(p[0]) ? 'Certitude' : 'Coordinate checker', url: p[0]}); else if (p[1]) cur.checker.push({label: p[0] || 'Coordinate checker', url: p[1]}); }
+    else if (k === 'calc') {
+      const last = cur.inputs.at(-1); if (!last) throw Error('Put a “calc:” line directly under the “in:” line it applies to.');
+      const steps = v.split(/[,;]/).map(x => x.trim()).filter(Boolean).map(x => { const st = parseOp(x); if (!st) throw Error('Unknown calculation step “' + x + '”. Use ' + OP_HELP + '.'); return st; });
+      if (steps.length && !last.L) throw Error('A calculation needs letters on its “in:” line (for example “in: Steps | A | num”).');
+      last.ops = steps.map(formatOp); if (steps.length) last.transform = {kind: 'pipeline', steps};
+    }
     else if (k === 'in') { const p = v.split('|').map(x => x.trim()); if (p[1] || (p[2] || '').toLowerCase() === 'text') { const f = (p[2] || '').toLowerCase();
-      cur.inputs.push({l: p[0], L: p[1].toUpperCase(), date: f === 'date', num: f === 'num', kind: f === 'text' ? 'text' : '', ph: p[3] || (['date', 'num', 'text'].includes(f) ? '' : p[2] || '')}); } }
+      cur.inputs.push({ops: [], l: p[0], L: p[1].toUpperCase(), date: f === 'date', num: f === 'num', kind: f === 'text' ? 'text' : '', ph: p[3] || (['date', 'num', 'text'].includes(f) ? '' : p[2] || '')}); } }
     else if (k === 'choice') { const p = v.split('|').map(x => x.trim()); if (p[0] && p[1]) cur.choices.push({id: 'c' + (cur.choices.length + 1), label: p[0], coords: p[1], note: p[2] || ''}); }
     else cur[k.toUpperCase()] = v;
   });
@@ -1358,7 +1593,11 @@ function textToStages(text, prev) {
     if(!old)return;
     const inputs=stage.inputs.map(def=>{
       const matches=old.inputs.filter(x=>def.L?x.L===def.L:!x.L&&x.l===def.l);
-      return matches.length===1?{...matches[0],...def}:def;
+      if(matches.length!==1)return def;
+      const merged={...matches[0],...def};
+      if(!def.ops?.length&&matches[0].ops?.length)delete merged.transform;  // calc line removed in the editor
+      else if(!def.ops?.length&&matches[0].transform)merged.transform=matches[0].transform;  // keep built-in transforms
+      return merged;
     });
     const choiceIds=new Set();
     const choices=stage.choices.map(choice=>{
@@ -1367,7 +1606,7 @@ function textToStages(text, prev) {
       choiceIds.add(id);
       return matches.length===1?{...matches[0],...choice,id}:{...choice,id};
     });
-    const parsed={...stage,inputs,choices,desc:old.desc||''};
+    const parsed={...stage,inputs,choices,desc:old.desc||'',questions:(old.questions||[]).concat(stage.questions||[])};
     if(stage.note===String(old.note||'').replace(/\n/g,' '))parsed.note=old.note;
     if(stage.finalDetails && stage.finalDetails===String(old.finalDetails||'').replace(/\n/g,' '))parsed.finalDetails=old.finalDetails;
     Object.assign(stage,{...old,...parsed});
@@ -1817,128 +2056,202 @@ function hydrateImages(root) {
   },{rootMargin:'200px'});
   images.forEach(el=>THUMB_OBSERVER.observe(el));
 }
-/* ---- full-screen viewer: pinch / drag / wheel / double-tap / swipe down ---- */
-const VW = {code: null, i: 0, s: 1, s0: 1, tx: 0, ty: 0, nw: 0, nh: 0, arm: false};
+/* ---- full-screen viewer: swipe between images, pinch / double-tap zoom, rotate, swipe down to close ----
+   Gesture model and tuning follow the NewsBlur swipe reader's image viewer: max zoom 10x, double-tap toggles
+   fit <-> 3.5x, double-tap-and-drag zooms, horizontal swipes browse only at fit zoom (zoomed drags pan),
+   and a downward drag of 96px or more closes. */
+const VW = {code: null, i: 0, nw: 0, nh: 0, pose: {x: 0, y: 0, zoom: 1}, busy: false, seq: 0, nb: {}};
+const VWK = {tapWindow: 260, tapDistance: 40, drag: 9, maxZoom: 10, tapZoom: 3.5, zoomDrag: 120, gap: 24, dismiss: 96};
+const vwReduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const vwClamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const VW_ROTATE = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 3.5V9h-5.5"/></svg>';
+const VW_TRASH = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>';
 async function openViewer(code, i) {
-  const c = C(code), im = (c.images || [])[i]; if (!im) return;
+  const c = C(code); if (!(c.images || [])[i]) return;
   const m = $('#modal');
   if (!m.contains(document.activeElement)) MODAL_RETURN = document.activeElement;
-  Object.assign(VW, {code, i, arm: false, s: 1, s0: 1, tx: 0, ty: 0, nw: 0, nh: 0});
-  openModal(`<div class="vw" role="dialog" aria-modal="true" aria-label="Image viewer" tabindex="-1"><div class="vwbar"><b>${esc(c.name)}</b><span>${i + 1}/${c.images.length}</span><button class="btn sm" data-act="vclose">Close</button></div>
-    <div class="vwstage" id="vwstage"><img id="vwimg" alt="${esc(im.caption || im.name)}" draggable="false"></div>
-    <div class="vwtools"><button data-act="vfit" aria-label="Fit image" title="Fit image"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg></button><button class="danger" data-act="vdel" aria-label="Delete image" title="Delete image"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg></button></div>
-    </div>`, true);
+  Object.assign(VW, {code, i, nw: 0, nh: 0, pose: {x: 0, y: 0, zoom: 1}, busy: false, nb: {}});
+  openModal(`<div class="vw" role="dialog" aria-modal="true" aria-label="Image viewer" tabindex="-1"><div class="vwbar"><b>${esc(c.name)}</b><span id="vwcount"></span><button class="vwx" data-act="vclose" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="vwstage" id="vwstage"><img id="vwnb" alt="" draggable="false" hidden><img id="vwimg" alt="" draggable="false"><div class="empty vwmsg" id="vwmsg" hidden></div></div>
+    <div class="vwtools"><button data-act="vrot" id="vwrot" aria-label="Rotate image" title="Rotate image">${VW_ROTATE}</button><button class="danger" data-act="vdel" aria-label="Delete image" title="Delete image">${VW_TRASH}</button></div>
+  </div>`, true);
   m.classList.add('vwm');
   MODAL_ABORT = new AbortController();
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closeViewer(); } }, {signal: MODAL_ABORT.signal});
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); closeViewer(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); vwGo(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); vwGo(-1); }
+  }, {signal: MODAL_ABORT.signal});
   m.querySelector('.vw')?.focus({preventScroll: true});
   bindViewer();
-  const img = document.getElementById('vwimg'), url = await imgURL(im);
-  if (!img.isConnected || VW.code !== code || VW.i !== i) return;
-  if (!url) { document.getElementById('vwstage').innerHTML = '<div class="empty" style="color:#fff">This image isn’t on this device. Import a save that includes images, or attach it again.</div>'; return; }
-  img.onload = () => { if (!img.isConnected) return; VW.nw = img.naturalWidth; VW.nh = img.naturalHeight; img.style.width = VW.nw + 'px'; img.style.height = VW.nh + 'px'; vwFit(); };
-  img.onerror = () => { if (!img.isConnected) return; document.getElementById('vwstage').innerHTML = '<div class="empty" style="color:#fff">Couldn’t load this image.</div>'; };
-  img.src = url;
+  await vwShow(i);
 }
 function closeViewer() {
+  VW.seq++;
   closeModal();
   $('#modal').classList.remove('vwm');
   rerenderCard(VW.code);
 }
-function vwApply() { const img = document.getElementById('vwimg'); if (img) img.style.transform = `translate(${VW.tx}px,${VW.ty}px) scale(${VW.s})`; }
-function vwFit() {
-  const st = document.getElementById('vwstage'); if (!st || !VW.nw) return;
-  const cw = st.clientWidth, ch = st.clientHeight; VW.s0 = Math.min(cw / VW.nw, ch / VW.nh); VW.s = VW.s0;
-  VW.tx = (cw - VW.nw * VW.s) / 2; VW.ty = (ch - VW.nh * VW.s) / 2; vwApply();
+function vwGo(dir) { const t = VW.i + dir; if (!VW.busy && (C(VW.code)?.images || [])[t]) vwShow(t); }
+function vwApply(animate) {
+  const img = document.getElementById('vwimg'); if (!img) return;
+  const p = VW.pose;
+  img.style.transition = animate && !vwReduced() ? 'transform .2s cubic-bezier(.22,.7,.3,1)' : 'none';
+  img.style.transform = `translate(${p.x}px,${p.y}px) scale(${p.zoom})`;
 }
-function vwZoomAt(f, px, py) {
-  const ns = Math.max(VW.s0 * 0.9, Math.min(VW.s0 * 10, VW.s * f)), k = ns / VW.s;
-  VW.tx = px - (px - VW.tx) * k; VW.ty = py - (py - VW.ty) * k; VW.s = ns; vwApply();
+function vwLimit(zoom) {
+  const st = document.getElementById('vwstage'); if (!st || !VW.nw) return {x: 0, y: 0};
+  const W = st.clientWidth, H = st.clientHeight, f = Math.min(W / VW.nw, H / VW.nh);
+  return {x: Math.max(0, (VW.nw * f * zoom - W) / 2), y: Math.max(0, (VW.nh * f * zoom - H) / 2)};
+}
+function vwConstrain(p) { const l = vwLimit(p.zoom); return {zoom: p.zoom, x: vwClamp(p.x, -l.x, l.x), y: vwClamp(p.y, -l.y, l.y)}; }
+function vwZoomFrom(base, zoom, origin, dest = origin) {
+  const st = document.getElementById('vwstage'), cx = st.clientWidth / 2, cy = st.clientHeight / 2, k = zoom / base.zoom;
+  return vwConstrain({zoom, x: dest.x - cx - (origin.x - cx - base.x) * k, y: dest.y - cy - (origin.y - cy - base.y) * k});
+}
+function vwNeighbor(dir, dx) {
+  const nb = document.getElementById('vwnb'), st = document.getElementById('vwstage'), url = VW.nb[dir];
+  if (!nb || !url) return false;
+  if (nb.dataset.src !== url) { nb.dataset.src = url; nb.src = url; }
+  nb.hidden = false; nb.style.transition = 'none';
+  nb.style.transform = `translate(${dx + dir * (st.clientWidth + VWK.gap)}px,0)`;
+  return true;
+}
+function vwHideNeighbor() { const nb = document.getElementById('vwnb'); if (nb) { nb.hidden = true; nb.style.transition = 'none'; } }
+async function vwShow(i, handoff) {
+  const c = C(VW.code), im = (c?.images || [])[i], img = document.getElementById('vwimg'); if (!im || !img) return;
+  const seq = ++VW.seq, msg = document.getElementById('vwmsg');
+  VW.i = i; VW.nw = VW.nh = 0; VW.nb = {};
+  document.getElementById('vwcount').textContent = `${i + 1}/${c.images.length}`;
+  msg.hidden = true; img.hidden = false; img.alt = im.caption || im.name || '';
+  const url = await imgURL(im);
+  if (seq !== VW.seq || !img.isConnected) return;
+  const fail = text => { img.hidden = true; msg.textContent = text; msg.hidden = false; vwHideNeighbor(); };
+  if (!url) { VW.pose = {x: 0, y: 0, zoom: 1}; vwApply(false); return fail('This image isn’t on this device. Import a save that includes images, or attach it again.'); }
+  img.onerror = () => { if (seq === VW.seq) fail('Couldn’t load this image.'); };
+  img.onload = () => { if (seq === VW.seq) { VW.nw = img.naturalWidth; VW.nh = img.naturalHeight; } };
+  img.src = url;
+  if (handoff) { try { await img.decode(); } catch (_) {} if (seq !== VW.seq) return; }
+  VW.nw = img.naturalWidth || VW.nw; VW.nh = img.naturalHeight || VW.nh;
+  VW.pose = {x: 0, y: 0, zoom: 1}; vwApply(false); vwHideNeighbor();
+  for (const d of [-1, 1]) { const n = c.images[i + d]; if (n) imgURL(n).then(u => { if (seq === VW.seq && u) VW.nb[d] = u; }); }
+}
+async function vwRotate() {
+  if (VW.busy) return;
+  const c = C(VW.code), im = c?.images?.[VW.i], btn = document.getElementById('vwrot'); if (!im) return;
+  VW.busy = true; if (btn) btn.disabled = true;
+  try {
+    const blob = await imgGet(im.id);
+    if (!blob) { toast('This image isn’t stored on this device, so it can’t be rotated'); return; }
+    const bmp = await loadBitmap(blob), w0 = bmp.width, h0 = bmp.height, cv = document.createElement('canvas');
+    cv.width = h0; cv.height = w0;
+    const g = cv.getContext('2d'), png = /png/.test(blob.type);
+    if (!png) { g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); }
+    g.translate(cv.width, 0); g.rotate(Math.PI / 2);
+    try { g.drawImage(bmp, 0, 0); } finally { bmp.close?.(); }
+    const out = await new Promise(r => cv.toBlob(r, png ? 'image/png' : 'image/jpeg', 0.92));
+    if (!out) throw Error('rotate failed');
+    const img = document.getElementById('vwimg');
+    if (img && !vwReduced()) { img.style.transition = 'transform .2s ease'; img.style.transform += ' rotate(90deg)'; await new Promise(r => setTimeout(r, 200)); }
+    await imgPut(im.id, out);
+    EMBEDDED_PENDING.delete(im.id); if (DB.image_payloads) delete DB.image_payloads[im.id];
+    im.w = h0; im.h = w0; im.bytes = out.size; im.rotated = ((im.rotated || 0) + 90) % 360; im.modified = new Date().toISOString();
+    save();
+    if (document.getElementById('vwimg') && C(VW.code)?.images?.[VW.i] === im) await vwShow(VW.i);
+  } catch (e) { toast('Couldn’t rotate this image'); if (document.getElementById('vwimg')) vwShow(VW.i); }
+  finally { VW.busy = false; document.getElementById('vwrot') && (document.getElementById('vwrot').disabled = false); }
 }
 function bindViewer() {
-  const st = document.getElementById('vwstage'), points = new Map();
-  let pinchDistance = 0, press = null, lastTap = null;
-  const pos = e => { const r = st.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  const restoreSwipe = () => {
-    if (press?.direction !== 'down') return;
-    VW.ty = press.ty;
-    vwApply();
-  };
+  const st = document.getElementById('vwstage'), pointers = new Map();
+  let gesture = null, pinch = null, lastTap = null, animating = false;
+  const pos = e => { const r = st.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; };
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), mid = (a, b) => ({x: (a.x + b.x) / 2, y: (a.y + b.y) / 2});
+  const hasImages = () => (C(VW.code)?.images || []).length;
+  const snap = () => { VW.pose = {x: 0, y: 0, zoom: 1}; vwHideNeighbor(); vwApply(true); };
+  function finishBrowse(dir) {
+    const t = VW.i + dir, W = st.clientWidth, img = document.getElementById('vwimg'), nb = document.getElementById('vwnb');
+    if (vwReduced() || !nb || nb.hidden) { vwShow(t, true); return; }
+    animating = true; const tr = 'transform .2s cubic-bezier(.22,.7,.3,1)';
+    img.style.transition = nb.style.transition = tr;
+    img.style.transform = `translate(${-dir * (W + VWK.gap)}px,0)`; nb.style.transform = 'translate(0,0)';
+    setTimeout(() => { animating = false; if (st.isConnected) vwShow(t, true); }, 210);
+  }
+  function dismiss() {
+    const root = document.querySelector('.vw'), img = document.getElementById('vwimg');
+    gesture = null;
+    if (vwReduced() || !img) { closeViewer(); return; }
+    animating = true; img.style.transition = 'transform .2s ease, opacity .2s ease'; img.style.transform = `translate(0,${st.clientHeight}px)`; img.style.opacity = '0';
+    root?.style.setProperty('opacity', '0'); root && (root.style.transition = 'opacity .2s');
+    setTimeout(() => { animating = false; if (st.isConnected) closeViewer(); }, 210);
+  }
   st.addEventListener('pointerdown', e => {
-    if (e.button !== 0) return;
-    st.setPointerCapture(e.pointerId);
-    const [x, y] = pos(e);
-    points.set(e.pointerId, [x, y]);
-    pinchDistance = 0;
-    if (points.size > 1) {
-      restoreSwipe();
-      press = lastTap = null;
-      return;
+    if (e.button !== 0 || animating) return;
+    const at = pos(e);
+    const doubleTap = !!lastTap && performance.now() - lastTap.t < VWK.tapWindow && dist(lastTap, at) <= VWK.tapDistance;
+    lastTap = null; pointers.set(e.pointerId, at);
+    try { st.setPointerCapture(e.pointerId); } catch (_) {}
+    if (pointers.size >= 2) {
+      const [a, b] = pointers.values(); vwHideNeighbor();
+      if (VW.pose.zoom <= 1) { VW.pose = {x: 0, y: 0, zoom: 1}; vwApply(false); }
+      pinch = {origin: mid(a, b), d: Math.max(1, dist(a, b)), base: VW.pose}; gesture = null; return;
     }
-    press = {id: e.pointerId, x, y, ty: VW.ty, canDismiss: e.pointerType === 'touch' && VW.s <= VW.s0 * 1.02};
+    gesture = {id: e.pointerId, start: at, base: VW.pose, t: performance.now(), moved: false, doubleTap, mode: null};
   });
   st.addEventListener('pointermove', e => {
-    const previous = points.get(e.pointerId);
-    if (!previous) return;
-    const [x, y] = pos(e);
-    points.set(e.pointerId, [x, y]);
-    if (points.size === 1) {
-      if (press && !press.direction) {
-        const dx = x - press.x, dy = y - press.y;
-        if (Math.hypot(dx, dy) < 8) return;
-        press.direction = press.canDismiss && dy > Math.abs(dx) * 1.25 ? 'down' : 'pan';
-      }
-      if (press?.direction === 'down') {
-        VW.ty = press.ty + Math.max(0, y - press.y);
-      } else {
-        VW.tx += x - previous[0];
-        VW.ty += y - previous[1];
-      }
-      vwApply();
-    } else if (points.size === 2 && VW.nw) {
-      const [a, b] = points.values();
-      const distance = Math.hypot(a[0] - b[0], a[1] - b[1]);
-      if (pinchDistance && distance) vwZoomAt(distance / pinchDistance, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
-      pinchDistance = distance;
+    if (!pointers.has(e.pointerId)) return;
+    const at = pos(e); pointers.set(e.pointerId, at);
+    if (pinch && pointers.size >= 2 && VW.nw) {
+      const [a, b] = pointers.values();
+      VW.pose = vwZoomFrom(pinch.base, vwClamp(pinch.base.zoom * dist(a, b) / pinch.d, 1, VWK.maxZoom), pinch.origin, mid(a, b)); vwApply(false); return;
+    }
+    if (!gesture || gesture.id !== e.pointerId) return;
+    const dx = at.x - gesture.start.x, dy = at.y - gesture.start.y;
+    if (!gesture.moved && Math.hypot(dx, dy) > VWK.drag) {
+      gesture.moved = true;
+      if (!gesture.doubleTap && gesture.base.zoom <= 1.001) gesture.mode = hasImages() > 1 && Math.abs(dx) > Math.abs(dy) ? 'browse' : 'dismiss';
+      else gesture.mode = gesture.doubleTap ? 'zoomdrag' : 'pan';
+    }
+    if (!gesture.moved) return;
+    if (gesture.mode === 'zoomdrag') { VW.pose = vwZoomFrom(gesture.base, vwClamp(gesture.base.zoom * 2 ** (dy / VWK.zoomDrag), 1, VWK.maxZoom), gesture.start); vwApply(false); }
+    else if (gesture.mode === 'pan') { VW.pose = vwConstrain({...gesture.base, x: gesture.base.x + dx, y: gesture.base.y + dy}); vwApply(false); }
+    else if (gesture.mode === 'browse') {
+      const dir = dx < 0 ? 1 : -1, has = !!(C(VW.code).images || [])[VW.i + dir];
+      if (has && vwNeighbor(dir, dx)) VW.pose = {x: dx, y: 0, zoom: 1};
+      else { vwHideNeighbor(); VW.pose = {x: dx * 0.25, y: 0, zoom: 1}; }   // rubber band at the ends
+      vwApply(false);
+    } else if (gesture.mode === 'dismiss') {
+      VW.pose = {x: dx * 0.3, y: dy > 0 ? dy : dy * 0.2, zoom: 1}; vwApply(false);
+      document.getElementById('vwimg').style.opacity = String(vwClamp(1 - Math.max(0, dy) / (st.clientHeight * 0.8), 0.3, 1));
     }
   });
-  const finish = e => {
-    if (!points.delete(e.pointerId)) return;
-    if (dz && dz.id === e.pointerId) { if (dz.moved) DZ_UNTIL = performance.now()+500; dz = null; }
-    else if (e.type === 'pointerup' && e.pointerType === 'touch' && tapDown && !changed && !points.size && performance.now()-tapDown.t < 300) LASTTAP = tapDown;
-    tapDown = null;
-    pinchDistance = 0;
-    if (press?.id !== e.pointerId) return;
-    const [x, y] = pos(e), dx = x - press.x, dy = y - press.y;
-    if (e.type === 'pointerup' && press.direction === 'down' &&
-        dy >= Math.min(100, st.clientHeight * 0.2) && dy > Math.abs(dx) * 1.25) {
-      press = null;
-      // Let the browser finish the touch sequence before removing its target.
-      requestAnimationFrame(() => { if (st.isConnected) closeViewer(); });
+  function end(e, cancelled) {
+    if (!pointers.delete(e.pointerId)) return;
+    if (pinch) { pinch = null; gesture = null; if (VW.pose.zoom <= 1.02) snap(); return; }
+    const g = gesture; if (!g || g.id !== e.pointerId) return; gesture = null;
+    const at = pos(e), dx = at.x - g.start.x, dy = at.y - g.start.y;
+    const img = document.getElementById('vwimg'); if (img) img.style.opacity = '';
+    if (g.moved) {
+      if (g.mode === 'browse') {
+        const dir = dx < 0 ? 1 : -1, has = !!(C(VW.code).images || [])[VW.i + dir];
+        if (!cancelled && has && Math.abs(dx) >= Math.min(72, st.clientWidth * 0.2)) finishBrowse(dir); else snap();
+      } else if (g.mode === 'dismiss') {
+        if (!cancelled && dy >= VWK.dismiss && dy > Math.abs(dx)) dismiss(); else snap();
+      } else if (g.mode === 'zoomdrag' && VW.pose.zoom <= 1.02) snap();
       return;
     }
-    restoreSwipe();
-    if (e.type === 'pointerup' && !press.direction && Math.hypot(dx, dy) < 8 && VW.nw) {
-      if (lastTap && e.timeStamp - lastTap.time < 300 && Math.hypot(x - lastTap.x, y - lastTap.y) < 32) {
-        VW.s > VW.s0 * 1.2 ? vwFit() : vwZoomAt(2.5, x, y);
-        lastTap = null;
-      } else {
-        lastTap = {x, y, time: e.timeStamp};
-      }
-    } else {
-      lastTap = null;
+    if (!cancelled && performance.now() - g.t <= 500 && VW.nw) {
+      if (g.doubleTap) {
+        VW.pose = VW.pose.zoom > 1.01 ? {x: 0, y: 0, zoom: 1} : vwZoomFrom(VW.pose, VWK.tapZoom, at); vwApply(true);
+      } else lastTap = {x: at.x, y: at.y, t: performance.now()};
     }
-    press = null;
-  };
-  st.addEventListener('pointerup', finish);
-  st.addEventListener('pointercancel', finish);
-  st.addEventListener('lostpointercapture', finish);
+  }
+  st.addEventListener('pointerup', e => end(e, false));
+  st.addEventListener('pointercancel', e => end(e, true));
   st.addEventListener('wheel', e => {
-    e.preventDefault();
-    if (!VW.nw || points.size) return;
-    const [x, y] = pos(e);
-    vwZoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, x, y);
+    e.preventDefault(); if (!VW.nw || pointers.size) return;
+    VW.pose = vwZoomFrom(VW.pose, vwClamp(VW.pose.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 1, VWK.maxZoom), pos(e)); vwApply(false);
   }, {passive: false});
+  addEventListener('resize', () => { if (st.isConnected) { VW.pose = vwConstrain(VW.pose); vwApply(false); } }, {signal: MODAL_ABORT.signal});
 }
 
 /* ================= helpers: modal, copy, confetti ================= */
@@ -2106,7 +2419,7 @@ function mapSVG() {
       ? `<path d="M${x} ${y-r*1.2} L${x+r*1.2} ${y} L${x} ${y+r*1.2} L${x-r*1.2} ${y} Z" fill="${fill}" stroke="${col}" stroke-width="${2.4*k}" stroke-linejoin="round"/>`
       : `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${col}" stroke-width="${2.4*k}"/>`;
     const label = `${c.name} · ${c.code}${prog(c.code).logged ? ' · Complete' : inProgress ? ' · In progress' : ''}${memberships.length ? ' · '+memberships.map(listTitle).join(', ') : ''}`;
-    s += `<g data-act="mapmark" data-code="${c.code}" data-x="${x}" data-y="${y}" role="button" tabindex="0" aria-label="${esc(label)}" aria-pressed="${PLANFOCUS === c.code}" style="cursor:pointer"><title>${esc(label)}</title><circle cx="${x}" cy="${y}" r="${17*k}" fill="transparent"/>`;
+    s += `<g class="mk" data-act="mapmark" data-code="${c.code}" data-x="${x}" data-y="${y}" role="button" tabindex="0" aria-label="${esc(label)}" aria-pressed="${PLANFOCUS === c.code}" style="cursor:pointer"><title>${esc(label)}</title><circle cx="${x}" cy="${y}" r="${17*k}" fill="transparent"/>`;
     s += shape(t || prog(c.code).logged ? col : 'var(--card)');
     if (!t && inProgress) {
       const clip = 'map-half-' + markerIndex;
@@ -2122,6 +2435,15 @@ function mapSVG() {
   return s + '</svg>';
 }
 let LASTTAP = null, DZ_UNTIL = 0;
+/* Keep waypoint icons a constant on-screen size while the viewBox changes mid-gesture. */
+function rescaleMarkers(svg) {
+  const vbw = +svg.dataset.vbw, w = svg.viewBox.baseVal.width; if (!vbw || !w) return;
+  const s = w / vbw;
+  svg.querySelectorAll('.mk').forEach(g => {
+    const x = g.dataset.x, y = g.dataset.y;
+    if (Math.abs(s - 1) < 1e-3) g.removeAttribute('transform'); else g.setAttribute('transform', `translate(${x} ${y}) scale(${s}) translate(${-x} ${-y})`);
+  });
+}
 let MAP_MOVE_TIMER = null, MAP_WHEEL_TIMER = null, MAP_TILE_TIMER = null;
 function bindMapGestures() {
   const svg = document.getElementById('map'); if (!svg) return;
@@ -2157,7 +2479,7 @@ function bindMapGestures() {
     // Double-tap-and-hold: a second touch landing near the first tap arms one-finger zoom.
     const t = performance.now(), lt = LASTTAP;
     dz = null;
-    if (e.pointerType === 'touch' && !points.size && lt && t-lt.t < 350 && Math.hypot(e.clientX-lt.x, e.clientY-lt.y) < 40) { dz = {id: e.pointerId}; LASTTAP = null; }
+    if (e.pointerType === 'touch' && !points.size && lt && t-lt.t < 350 && Math.hypot(e.clientX-lt.x, e.clientY-lt.y) < 40) { dz = {id: e.pointerId, mark: !!e.target.closest('[data-act="mapmark"]')}; LASTTAP = null; }
     points.set(e.pointerId, {x:e.clientX, y:e.clientY});
     if (e.pointerType === 'touch' && points.size === 1 && !dz) tapDown = {t, x:e.clientX, y:e.clientY};
     if (points.size === 2) { MAPTAP = null; MAPMOVED = true; changed = true; svg.classList.add('panning'); }
@@ -2177,6 +2499,7 @@ function bindMapGestures() {
       const scale = Math.max(2 ** (startZoom-22), Math.min(2 ** (startZoom-3), 2 ** (-(mid.y-b.mid.y)/100)));
       const anchor = world(b.mid,b.matrix), v = b.vb;
       svg.setAttribute('viewBox', `${anchor.x+(v[0]-anchor.x)*scale} ${anchor.y+(v[1]-anchor.y)*scale} ${v[2]*scale} ${v[3]*scale}`);
+      rescaleMarkers(svg);
       return;
     }
     const dist = ps.length === 2 ? Math.hypot(ps[1].x-ps[0].x, ps[1].y-ps[0].y) : 0;
@@ -2185,10 +2508,22 @@ function bindMapGestures() {
     scale = Math.max(2 ** (startZoom-22), Math.min(2 ** (startZoom-3), scale));
     const anchor = world(b.mid,b.matrix), now = world(mid,b.matrix), v = b.vb;
     svg.setAttribute('viewBox', `${anchor.x+(v[0]-anchor.x)*scale-(now.x-anchor.x)*scale} ${anchor.y+(v[1]-anchor.y)*scale-(now.y-anchor.y)*scale} ${v[2]*scale} ${v[3]*scale}`);
+    rescaleMarkers(svg);
   }, {passive:false});
+  function zoomIn(cx, cy) {
+    const ctm = svg.getScreenCTM(); if (!ctm) return;
+    const v = view(), anchor = world({x: cx, y: cy}, ctm.inverse()), zoom = +svg.dataset.z + Math.log2(+svg.dataset.basew / v[2]);
+    const scale = 2 ** (zoom - Math.min(22, zoom + 1));
+    svg.setAttribute('viewBox', `${anchor.x+(v[0]-anchor.x)*scale} ${anchor.y+(v[1]-anchor.y)*scale} ${v[2]*scale} ${v[3]*scale}`);
+    clearTimeout(MAP_WHEEL_TIMER); MAPTAP = null; updatePlanCamera(); renderPlan();
+  }
   function finish(e) {
     if (!points.delete(e.pointerId)) return;
-    if (dz && dz.id === e.pointerId) { if (dz.moved) DZ_UNTIL = performance.now()+500; dz = null; }
+    if (dz && dz.id === e.pointerId) {
+      if (dz.moved) DZ_UNTIL = performance.now()+500;
+      else if (e.type === 'pointerup' && !changed && !dz.mark) { DZ_UNTIL = performance.now()+500; baseline = null; svg.classList.remove('panning'); dz = null; tapDown = null; zoomIn(e.clientX, e.clientY); return; }
+      dz = null;
+    }
     else if (e.type === 'pointerup' && e.pointerType === 'touch' && tapDown && !changed && !points.size && performance.now()-tapDown.t < 300) LASTTAP = tapDown;
     tapDown = null;
     if (points.size) rebase(); else { baseline = null; svg.classList.remove('panning'); commit(); }
@@ -2203,11 +2538,12 @@ function bindMapGestures() {
     const next = Math.max(3,Math.min(22,zoom - e.deltaY*(e.ctrlKey ? 0.01 : 0.003)));
     const scale = 2 ** (zoom-next);
     svg.setAttribute('viewBox', `${anchor.x+(v[0]-anchor.x)*scale} ${anchor.y+(v[1]-anchor.y)*scale} ${v[2]*scale} ${v[3]*scale}`);
+    rescaleMarkers(svg);
     updatePlanCamera();
     clearTimeout(MAP_WHEEL_TIMER);
     MAP_WHEEL_TIMER = setTimeout(() => { if (svg.isConnected && UI.tab === 'plan') renderPlan(); }, 120);
   }, {passive:false});
-  svg.addEventListener('dblclick', e => { e.preventDefault(); if(performance.now() < DZ_UNTIL)return; if(e.target.closest('[data-act="mapmark"]'))return; clearTimeout(MAP_WHEEL_TIMER); MAPTAP=null; PLANZOOM = 0; PLANPAN = {x:0,y:0}; renderPlan(); });
+  svg.addEventListener('dblclick', e => { e.preventDefault(); if (performance.now() < DZ_UNTIL) return; if (e.target.closest('[data-act="mapmark"]')) return; zoomIn(e.clientX, e.clientY); });
 }
 function routeMiles(codes) { const r = codes.map(cachePosition).filter(c => c && c.lat != null); let m = 0; for (let i = 1; i < r.length; i++) m += hav([r[i - 1].lat, r[i - 1].lon], [r[i].lat, r[i].lon]); return m; }
 function tripUndo(t,before,message){const id=t.id;toast(message,()=>{const trip=DB.trips.find(v=>v.id===id);if(!trip)return;trip.codes=before.filter(c=>C(c));save();render();toast('List change undone');});}
@@ -2317,12 +2653,15 @@ function ownerStageAnswers(code) {
 }
 function buildMsg(code) {
   const c = C(code), a = prog(code).ans || {}, lines = [];
-  qList(code).forEach((q, i) => {
-    if (q.type === 'image') { if (isMetroTour(code) ? metroDone(i) : a[q.id] === 'Photo will be attached to log!' || (c.images || []).some(im => im.qid === q.id)) lines.push(`${qnum(q, i)}. Photo will be attached to log!`); return; }
-    const v = a[q.id]; if (v && typeof v === 'object') { const sub = (q.answerFields || []).map(f => { const raw = String(v[f.id] ?? '').trim(); return raw ? `${f.label}: ${raw}${f.unit ? ' ' + f.unit : ''}` : ''; }).filter(Boolean); if (sub.length) lines.push(`${qnum(q, i)}. ${sub.join('; ')}`); }
-    else if (v != null && String(v).trim()) lines.push(`${qnum(q, i)}. ${String(v).trim()}`);
+  const entries = isMetroTour(code) ? (c.questions || []).map((q, i) => ({stageIndex: 0, q, qIndex: i})) : allStageQuestionsOf(c).filter(x => x.q.send !== false);
+  const multiStages = !isMetroTour(code) && new Set(entries.map(x => x.stageIndex)).size > 1;
+  entries.forEach(({stageIndex, q, qIndex}, i) => {
+    const prefix = multiStages ? `Stage ${stageIndex + 1} · ${qnum(q, qIndex)}. ` : `${qnum(q, i)}. `;
+    if (q.type === 'image') { if (isMetroTour(code) ? metroDone(i) : a[q.id] === 'Photo will be attached to log!' || (c.images || []).some(im => im.qid === q.id)) lines.push(`${prefix}Photo will be attached to log!`); return; }
+    const v = a[q.id]; if (v && typeof v === 'object') { const sub = (q.answerFields || []).map(f => { const raw = String(v[f.id] ?? '').trim(); return raw ? `${f.label}: ${raw}${f.unit ? ' ' + f.unit : ''}` : ''; }).filter(Boolean); if (sub.length) lines.push(`${prefix}${sub.join('; ')}`); }
+    else if (v != null && String(v).trim()) lines.push(`${prefix}${String(v).trim()}`);
   });
-  ownerStageAnswers(code).forEach((answer,i)=>{if(answer.value)lines.push(`${qList(code).length+i+1}. ${answer.label}: ${answer.value}`);});
+  ownerStageAnswers(code).forEach((answer,i)=>{if(answer.value)lines.push(`${entries.length+i+1}. ${answer.label}: ${answer.value}`);});
   const kind = c.type === 'EarthCache' ? 'EarthCache' : c.type === 'Virtual' ? 'virtual cache' : 'cache';
   return `Thanks for the ${kind}! ${lines.length === 1 ? 'Here is my answer to the question:' : 'Here are my answers to the questions:'}\n` + lines.join('\n');
 }
@@ -2378,7 +2717,7 @@ const navBtns = (lat, lon, name) => `<div class="btns"><button class="btn sm pri
 /* where is stage i?  its own listed coordinates, a listed waypoint, the previous stage's solved formula, or (stage 1) the posted coordinates */
 function firstCachePosition(c){const original=parseLoc(c.original_coords||c.extra?.original_coords||'');if(original)return {lat:original[0],lon:original[1],src:'original cache position'};return c.lat!=null&&c.lon!=null?{lat:c.lat,lon:c.lon,src:c.extra?.coords_corrected?'stored cache position (original not saved)':'cache position'}:null;}
 function stageLoc(code, i) {
-  const c = C(code), st = (c.stages || [])[i]; if (!st) return null;
+  const c = C(code), st = (c.stages || [])[i]; if (!st || st.no_location) return null;
   if(i===c.stages.length-1 && prog(code).use_saved_final){const saved=parseLoc(prog(code).solved);if(saved)return {lat:saved[0],lon:saved[1],src:'saved final coordinates'};}
   if(st.offset?.base==='manual'){const entered=parseLoc(prog(code).st?.[st.id]?.base||st.offset.base_coords||'');if(!entered)return i===0?firstCachePosition(c):null;if(i===0)return {lat:entered[0],lon:entered[1],src:'original posted coordinates entered by you'};}
   const original=parseLoc(prog(code).st?.[st.id]?.original||c.original_coords||'');
@@ -2397,7 +2736,7 @@ function updNextUp(code) {
   if (i < 0) { el.innerHTML = '<span class="note">All stages complete.</span>'; return; }
   const loc = stageLoc(code, i), title = c.stages[i].title;
   el.innerHTML = loc ? `<div class="nu"><div><b>Next up · ${esc(title)}</b><small>${esc(dmText(loc.lat, loc.lon))} · ${esc(loc.src)}</small></div>${navBtns(loc.lat, loc.lon, title)}</div>`
-    : `<div class="nu"><div><b>Next up · ${esc(title)}</b><small>Location not known yet — ${i > 0 ? 'finish the previous stage’s puzzle to get it' : 'no posted coordinates on this cache'}.</small></div></div>`;
+    : `<div class="nu"><div><b>Next up · ${esc(title)}</b><small>${!stageExpectsLocation(c, i) ? 'No location for this stage.' : 'Location not known yet — ' + (i > 0 ? 'finish the previous stage’s puzzle to get it.' : 'no posted coordinates on this cache.')}</small></div></div>`;
 }
 function wpHTML(w) {
   const valid=Number.isFinite(w.lat)&&Number.isFinite(w.lon)&&Math.abs(w.lat)<=90&&Math.abs(w.lon)<=180;
@@ -2432,6 +2771,7 @@ function finalContainerHTML(code){
  const hint=Object.hasOwn(prog(code),'final_hint_override')?prog(code).final_hint_override:c.hint && !/^none$/i.test(c.hint.trim())?c.hint:'';
  const size=c.size&&!/^(?:none|not chosen|unknown)$/i.test(c.size)?c.size:'';
 
+ if(!destination && !unique.length && !hint && (!size || ['Virtual','EarthCache'].includes(c.type))) return '';
  return `<div class="qh">Final location &amp; hide</div><section class="final-container">${destination?`<div class="c">${esc(dmText(destination.lat,destination.lon))}</div><p class="note">${esc(destination.source)}</p>${navBtns(destination.lat,destination.lon,c.name+' — final')}`:'<p class="note">Final coordinates will appear here when saved or calculated.</p>'}${size?`<p class="note">Container size: ${esc(size)}</p>`:''}${unique.map(text=>`<div class="desc md">${renderMd(text)}</div>`).join('')}${hint?`<div class="desc md"><b>Hint</b><br>${renderMd(hint)}</div>`:''}<button class="btn sm" data-act="edit-final-info" data-code="${code}">Edit final details</button></section>`;
 }
 function stageHTML(code, s, i, cur) {
@@ -2445,18 +2785,19 @@ function stageHTML(code, s, i, cur) {
     ${EDITMD[code + '|' + s.id] ? mdField(code, s.id, 'desc', s.desc || '', 4, 'Text') : (s.desc && !s.inputs.some(d=>d.l.trim()===s.desc.trim()) ? `<div class="desc md">${renderMd(s.desc)}</div>` : '')}
     ${(s.choices || []).length ? `<div class="choices">${s.choices.map(ch => `<label class="choice"><input type="radio" name="choice-${code}-${s.id}" data-schoice="${code}|${s.id}" value="${esc(ch.id)}" ${((st.in || {})._choice === ch.id) ? 'checked' : ''}><span><b>${esc(ch.label)}</b>${ch.note ? `<small>${esc(ch.note)}</small>` : ''}</span></label>`).join('')}</div>` : ''}
     ${i===0 && C(code).extra?.coords_corrected && (!s.coords || s.coords===C(code).coords) ? `<label>Original first-stage coordinates<input data-soriginal="${code}|${s.id}" value="${esc(st.original||'')}" placeholder="N … W … from original listing"></label>`:''}
-    ${s.inputs.length && !(isOwnerAnswerStage(C(code),s)) ? `<div class="grid">${s.inputs.map((d, j) => `<div><span class="sprompt" contenteditable="true" role="textbox" aria-label="Edit prompt for ${esc(d.L || 'field ' + (j + 1))}" data-slabel="${code}|${s.id}|${j}">${esc(d.l || ('Value of ' + d.L))}</span><input style="${['observations','derived'].includes(d.transform?.kind)?'display:none':''}" inputmode="${d.kind === 'text' || d.transform?.kind==='alphabet' ? 'text' : 'decimal'}" data-sin="${code}|${s.id}|${j}" aria-label="Answer for ${esc(d.L || d.l)}" placeholder="${esc(observationPlaceholder(d))}" value="${esc(typeof st.in?.[j]==='object'?(st.in[j]?.value??''):(st.in?.[j]??''))}">${d.transform?.kind==='observations'?d.transform.labels.map((label,k)=>`<label>${esc(label)}<input data-rawpart="${code}|${s.id}|${j}|${k}" placeholder="${esc(expectedInputPlaceholder({label,type:'number'}))}" value="${esc(st.in?.[j]?.[k]??'')}" inputmode="decimal"></label>`).join(''):''}${d.transform?.steps?.some(step=>step.op==='chooseDigit')?`<label>Which digit? (source is ambiguous)<select data-rawpart="${code}|${s.id}|${j}|position"><option value="">Choose if more than one digit</option>${[1,2].map(k=>`<option value="${k}" ${st.in?.[j]?.position==k?'selected':''}>Digit ${k}</option>`).join('')}</select></label>`:''}${d.transform?'<small class="calculation-hint">Calculated automatically</small>':''}${d.L?`<small data-derived="${code}|${s.id}|${j}"></small>`:''}</div>`).join('')}</div>` : ''}
+    ${s.inputs.length && !(isOwnerAnswerStage(C(code),s)) ? `<div class="grid">${s.inputs.map((d, j) => `<div><span class="sprompt" contenteditable="true" role="textbox" aria-label="Edit prompt for ${esc(d.L || 'field ' + (j + 1))}" data-slabel="${code}|${s.id}|${j}">${esc(d.l || ('Value of ' + d.L))}</span><input style="${['observations','derived'].includes(d.transform?.kind)?'display:none':''}" inputmode="${d.kind === 'text' || d.transform?.kind==='alphabet' || ['letters','count','alphabet'].includes(d.transform?.steps?.[0]?.op) ? 'text' : 'decimal'}" data-sin="${code}|${s.id}|${j}" aria-label="Answer for ${esc(d.L || d.l)}" placeholder="${esc(observationPlaceholder(d))}" value="${esc(typeof st.in?.[j]==='object'?(st.in[j]?.value??''):(st.in?.[j]??''))}">${d.transform?.kind==='observations'?d.transform.labels.map((label,k)=>`<label>${esc(label)}<input data-rawpart="${code}|${s.id}|${j}|${k}" placeholder="${esc(expectedInputPlaceholder({label,type:'number'}))}" value="${esc(st.in?.[j]?.[k]??'')}" inputmode="decimal"></label>`).join(''):''}${d.transform?.steps?.some(step=>step.op==='chooseDigit')?`<label>Which digit? (source is ambiguous)<select data-rawpart="${code}|${s.id}|${j}|position"><option value="">Choose if more than one digit</option>${[1,2].map(k=>`<option value="${k}" ${st.in?.[j]?.position==k?'selected':''}>Digit ${k}</option>`).join('')}</select></label>`:''}${d.ops?.length?`<small class="calculation-hint">Then ${esc(d.ops.join(', '))}</small>`:d.transform?'<small class="calculation-hint">Calculated automatically</small>':''}${d.L?`<small data-derived="${code}|${s.id}|${j}"></small>`:''}</div>`).join('')}</div>` : ''}
     ${s.offset?.base==='manual' ? `<label>Original posted coordinates (saved cache coordinates are corrected)<input data-sbase="${code}|${s.id}" value="${esc(st.base||'')}" placeholder="Enter original N … W … from listing"></label>` : ''}
     ${s.manual_coords ? `<label>Coordinates returned by checker / found on site<input data-sresolved="${code}|${s.id}" value="${esc(st.solved||'')}" placeholder="N 38° … W 077° …"></label>` : ''}
+    ${(s.questions || []).length ? `<div class="stageqs">${s.questions.map((q, qi) => taskHTML(code, q, qi)).join('')}</div>` : ''}
     <div id="seq-${code}-${s.id}"></div><div class="res" id="sres-${code}-${s.id}"></div>
-    <div class="btns" style="margin-top:8px"><button class="btn sm ${EDITMD[code + '|' + s.id] ? 'pri' : ''}" data-act="edit-stage-text" data-code="${code}" data-sid="${s.id}">${EDITMD[code + '|' + s.id] ? 'Done' : (s.desc ? 'Edit text & links' : '+ Add text / links')}</button></div>
+    <div class="btns" style="margin-top:8px"><button class="btn sm ${EDITMD[code + '|' + s.id] ? 'pri' : ''}" data-act="edit-stage-text" data-code="${code}" data-sid="${s.id}">${EDITMD[code + '|' + s.id] ? 'Done' : (s.desc ? 'Edit text & links' : '+ Add text / links')}</button><button class="btn sm" data-act="addq" data-code="${code}" data-sid="${s.id}">+ Add question</button></div>
     <label class="stagecomplete"><input type="checkbox" data-sdone="${code}|${s.id}" ${st.done ? 'checked' : stageMissingAnswers(code,s.id).length && !allowEarlierCompletion(code) ? 'aria-disabled="true"' : ''}><span class="stagecheck" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 10.5l4 4L16 6.5"/></svg></span><span class="stagemsg"><b>${st.done ? (st.done_without_answers?'Stage completed · saved-final override':'Stage completed') : 'Mark stage complete'}</b><small>${st.done ? 'Tap to reopen this stage' : 'Save your progress and continue'}</small></span></label>
   </details>`;
 }
 function stagesHTML(code) {
   if(isMetroTour(code))return metroStagesHTML(code);
   const c = C(code), stages = c.stages || [];
-  if (!stages.length && c.type !== 'Multi') return '';
+  if (!stages.length && !['Multi', 'EarthCache', 'Virtual'].includes(c.type)) return '';
   const p = prog(code), focused=stages.findIndex(s=>s.id===p.focus_stage), cur = focused>=0?focused:stages.findIndex(s => !((p.st || {})[s.id] || {}).done);
   const shown=solveStages(c);
   return `<div class="qh">Stages (${stageDone(code)}/${shown.length})</div>
@@ -2550,7 +2891,7 @@ function renderCardHTML(code, i) {
       ${fillHTML(c)}${UI.scope.k !== 'trip' || UI.fieldCache ? `<div class="note" data-distance="${code}">${esc(distanceText(code))}</div>` : ''}${photoBadge(c)}
       ${(c.policy || []).map(x => `<div class="policy">${esc(x)}</div>`).join('')}
       ${c.description ? `<details><summary>Full description</summary><div class="desc">${linkify(c.description)}</div></details>` : ''}
-      ${metroEntryHTML(code)}${savedFinalHTML(code)}${hintLinksHTML(code)}${waypointsHTML(code)}${imagesHTML(code)}${stagesHTML(code)}${puzzleHTML(code)}${questionsHTML(code)}
+      ${metroEntryHTML(code)}${savedFinalHTML(code)}${hintLinksHTML(code)}${waypointsHTML(code)}${imagesHTML(code)}${stagesHTML(code)}${puzzleHTML(code)}
       ${actionsHTML(code)}
       ${needsAnswers(c) ? `<details><summary>Message preview</summary><pre class="prev" id="prev-${code}">${esc(buildMsg(code))}</pre></details>` : ''}
       ${c.logging ? `<details><summary>Logging requirements (original text)</summary><div class="req">${linkify(c.logging)}</div></details>` : ''}
@@ -2667,7 +3008,7 @@ function renderDrawer() {
 }
 const SAMPLE = `{
   "format": "geocache-field-save",
-  "version": 2,
+  "version": 3,
   "settings": {"north": "true", "decl": -10.1, "mapProvider": "simple", "apiKeys": {"carto": ""}},
   "caches": [
     {
@@ -2685,19 +3026,23 @@ const SAMPLE = `{
       "photo": "optional",
       "photo_note": "Optional photo at the location",
       "policy": ["Logs without answers may be deleted."],
-      "questions": [
-        "What was the purpose of reclaiming the land?",
-        {"id": "q-subsidence", "n": "3", "title": "Identify the type of subsidence", "location": "At the posted coordinates", "context": "Use the nearby landform and the listing's explanation.", "prompt": "What type of subsidence is responsible here? Explain the observation that supports your answer.", "type": "textarea", "options": [{"label": "A", "text": "Oil extraction"}, {"label": "B", "text": "Groundwater"}]},
-        {"id": "q-photo", "n": "4", "title": "Take the required site photo", "prompt": "Include yourself and the requested landmark in the frame.", "type": "image"}
-      ],
+      "questions": [],
       "links": [{"text": "Trail map", "url": "https://example.com/map.pdf"}],
       "waypoints": [{"prefix": "S1", "name": "Stage 1: the gate", "type": "Stage of a Multicache", "coords": "N 38° 53.200 W 077° 02.100", "note": "Count the posts"}],
       "stages": [
-        {"title": "Stage 1 → 2", "note": "At the gate",
-         "inputs": [{"l": "Year on the plaque", "L": "ABCD"}, {"l": "Number of steps", "L": "E", "num": true}],
-         "N": "38 52.(A+B)C", "W": "077 01.D(E*2)"},
-        {"title": "Choose the observed answer", "choices": [{"label": "Red door", "coords": "N 38° 52.200 W 077° 01.300"}, {"label": "Blue door", "coords": "N 38° 52.250 W 077° 01.350"}]},
-        {"title": "Calculate the final", "inputs": [{"l": "Full field instruction for A", "L": "A", "num": true}], "N": "38 52.1A0", "W": "077 01.200", "finalDetails": "The container is low, behind the left side of the stone wall.", "checker": [{"label": "Certitude", "url": "https://www.certitudes.org/certitude"}]}
+        {"id": "s1", "title": "Stage 1 → 2", "note": "At the gate",
+         "inputs": [
+           {"l": "Year on the plaque (digits fill A-D)", "L": "ABCD"},
+           {"l": "Number of steps (×2 then +3 gives E)", "L": "E", "num": true, "ops": ["×2", "+3"]}
+         ],
+         "N": "38 52.(A+B)C", "W": "077 01.D(E)"},
+        {"id": "s2", "title": "Stop 2: Subsidence & Photo", "no_location": true,
+         "questions": [
+           {"id": "q-subsidence", "n": "1", "title": "Identify the type of subsidence", "location": "At the posted coordinates", "context": "Use the nearby landform and the listing's explanation.", "prompt": "What type of subsidence is responsible here? Explain the observation that supports your answer.", "type": "textarea", "options": [{"label": "A", "text": "Oil extraction"}, {"label": "B", "text": "Groundwater"}]},
+           {"id": "q-photo", "n": "2", "title": "Take the required site photo", "prompt": "Include yourself and the requested landmark in the frame.", "type": "image"}
+         ],
+         "finalDetails": "The container is low, behind the left side of the stone wall.",
+         "checker": [{"label": "Certitude", "url": "https://www.certitudes.org/certitude"}]}
       ]
     }
   ],
@@ -2705,15 +3050,14 @@ const SAMPLE = `{
 }`;
 const FIELD_GUIDE = [
   ['code or name', 'Required — at least one. Everything else is optional. The code is the cache’s id: a second import with the same code updates the first.'],
-  ['type', 'Traditional · Multi · Puzzle (Mystery) · EarthCache · Virtual · Letterbox Hybrid · Wherigo · Event · Webcam · Adventure Lab. Multi and Puzzle caches get stages detected automatically from the description.'],
+  ['type', 'Traditional · Multi · Puzzle (Mystery) · EarthCache · Virtual · Letterbox Hybrid · Wherigo · Event · Webcam · Adventure Lab.'],
   ['description', 'The full listing text. Keep it unchanged; the app shows it and mines it for formulas.'],
   ['coords', 'Posted coordinates as printed, e.g. N 38° 53.103 W 077° 02.175 (or 38.8850, -77.0363). Without them the cache isn’t on the map.'],
-  ['questions', 'Final questions only: what you answer and send at the end (EarthCache, owner-verification, final photo). Puzzle/multi steps that build coordinates belong in stages instead. Strings or rich objects with stable id, n, title, prompt, location, context, type, options and answerFields. Types: text, textarea, number, choice, confirmation or image. Image tasks export “Photo will be attached to log!”.'],
+  ['stages', 'The single unified system for all progressive steps and questions. Each stage has optional location (coords, N/W formula, choices, or no_location: true), optional coordinate/puzzle inputs (with optional ops math like ["×2", "+3"]), and optional questions (sent to the owner). All stage questions compile in order for Copy answers / Send to owner.'],
   ['photo', 'required · optional · none · unknown (default). With photo_note quoting the listing.'],
-  ['stages', 'Multi and puzzle steps: descriptive letter inputs, free-text observations, choices, N/W formulas, fixed coordinates, finalDetails and stage-specific checker links. Input labels are editable in the field.'],
-  ['waypoints', 'The listing’s Additional Waypoints: prefix, name, type, coords, note. Matched to stages by number or name.'],
+  ['waypoints', 'The listing’s Additional Waypoints: prefix, name, type, coords, note. Matched to stages by id, number or name.'],
   ['personal_note · hint · links · checker · images · policy · owner · d · t · size', 'Optional extras. personal_note holds the premium per-cache note. Unknown fields are kept under extra.']];
-const AI_PROMPT = `You convert geocaching.com cache details into ONE JSON object for the "Geocache Field Guide" app.
+const AI_PROMPT = `You convert geocaching.com cache details into ONE JSON object for the "Geocache Field Guide" app (geocache-field-save version 3).
 
 OUTPUT RULES
 - Output only the JSON object: no commentary, no markdown, no code fences. Valid JSON (double quotes, no trailing commas, no comments).
@@ -2730,35 +3074,189 @@ description: the FULL listing text, unchanged, line breaks as \n. Do not summari
 hint: the hint text, if shown
 photo: "required" only if logging requires posting a photo; "optional" if encouraged but not required; "none" if the listing says nothing; "unknown" if you can't tell. photo_note: the sentence that says so.
 policy: array of sentences about log deletion, waiting for a reply, or not posting answers in the log
-questions: ONLY the questions answered and sent at the very end (EarthCache/Virtual questions, owner-verification questions, required photos), shown in a bottom \"Final questions\" section. Do NOT list values that feed a coordinate formula or puzzle step here; those are stage inputs. A Multi/Puzzle with no end questions has an empty or omitted questions array. Each is a rich question object. Preserve every useful detail so the finder rarely needs to reopen the full description: {"id": a stable descriptive id, "n": the listing number, "title": a short heading, "prompt": the complete question or task, "location": where to stand/look, "context": helpful listing details, "type": "text"|"textarea"|"number"|"choice"|"confirmation"|"image"}. Keep all subparts, examples and location references. If a question needs several separate answers, add "answerFields": [{"id":"depth","label":"Measured depth","type":"number","unit":"in"}]. If answer choices are listed, add "options". Include photo tasks with type "image"; the app opens the camera and exports “Photo will be attached to log!”. Exclude only rules, spoiler warnings and instructions about how to send.
 personal_note: the user's private premium per-cache note, if present
 links: [{"text": "...", "url": "..."}] for links in the listing (maps, PDFs, checkers)
 checker: [{"label": "GeoChecker", "url": "..."}] for GeoChecker or Certitude links
 waypoints: [{"prefix": "S1", "name": "...", "type": "...", "coords": "N ... W ...", "note": "..."}] from the "Additional Waypoints" list
-stages: the solve steps for Multi caches and Puzzles that lead up to the final location (see below). Letters/values that build coordinates go here as inputs, never in questions
+questions: leave empty ([]) or omit — ALL questions now live inside stages (see STAGES below) so there are no duplicated stages or questions.
+stages: the single unified system for all progressive steps (Multi/Puzzle solve steps AND EarthCache/Virtual/owner-verification questions).
 
-STAGES
-A stage is one step: you gather information, do some math, and get the next location.
-- Formula stage: {"title": "Stage 1 → 2", "note": "short hint", "inputs": [...], "N": "...", "W": "..."}
-- Checker or field-answer stage: {"title": "Read the plaque → checker", "inputs": [{"l": "Words on the plaque", "kind": "text"}]}
-- Answer choices that each reveal coordinates: {"title": "Choose the observed answer → final", "choices": [{"label": "Two ants", "coords": "N ... W ..."}, {"label": "Three ants", "coords": "N ... W ..."}]}
-- Any stage may also have "desc": Markdown text for that stage (copy useful instructions; links as [text](https://url)), "finalDetails" for final-container or hide information revealed after solving, and "checker": [{"label":"Certitude","url":"..."}] when a checker applies to that stage.
-- Location given outright: {"title": "Stage 3", "coords": "N 38° 52.100 W 077° 01.200"}
-- If the listing gives ALL stage coordinates upfront, make one stage per location with "coords".
-- If there is no math but the finder must collect a checker response or choose among coordinate answers, use text inputs or choices so the task remains interactive.
-Place each input on the stage where the finder observes it. Values carry forward to later stages of the same cache, so the final stage can contain only coordinate formulas and no repeated inputs. If a later stage reuses a variable letter, that stage supplies the new value.
-inputs are the things the finder must go count or read, named with the letters the listing uses (UPPERCASE). Make every label a complete field instruction with the object/location, action, ambiguity-resolving detail and how the result becomes the letter; never use sparse labels such as “Value of A”:
-  {"l": "Year on the plaque", "L": "ABCD"}              a number whose digits fill the letters, one digit per letter
-  {"l": "Number of steps", "L": "E", "num": true}       ONE letter holding a whole number of any length
-  {"l": "Date", "L": "ABCDEFG", "date": true}           a date typed as M DD YYYY
-  {"l": "Words on the plaque", "kind": "text"}            a free-text field observation or checker response
-N and W (or S and E) are the coordinate formulas, copied exactly as the listing prints them but written as "<degrees> <minutes>.<decimals>". Example: listing "N 38° 52.(A+B)C W 077° 01.DE(F-G)" becomes "N": "38 52.(A+B)C", "W": "077 01.DE(F-G)". Letters are variables. Round brackets are arithmetic using + - * / % (nesting allowed). Digits, dots and spaces are copied as they are.
+STAGES (UNIFIED SYSTEM — NO DUPLICATES)
+Every progressive step is a stage. A stage may have an optional location, coordinate/puzzle inputs, and/or owner questions:
+- Formula stage: {"id": "s1", "title": "Stage 1 → 2", "note": "short hint", "inputs": [...], "N": "...", "W": "..."}
+- Checker or field-answer stage: {"id": "s1", "title": "Read the plaque → checker", "inputs": [{"l": "Words on the plaque", "kind": "text"}]}
+- Answer choices that each reveal coordinates: {"id": "s1", "title": "Choose the observed answer → final", "choices": [{"label": "Two ants", "coords": "N ... W ..."}, {"label": "Three ants", "coords": "N ... W ..."}]}
+- Question stage (EarthCache / Virtual / owner verification): {"id": "s1", "title": "Stop 1: Cliff", "coords": "N ... W ...", "questions": [...]}
+- Stage with NO location (answered anywhere, or summary questions): set "no_location": true and omit coords/N/W.
+- Any stage may also have "desc": Markdown text for that stage (links as [text](https://url)), "finalDetails" for final-container/hide details revealed after solving, and "checker": [{"label":"Certitude","url":"..."}].
+- Location given outright: {"id": "s3", "title": "Stage 3", "coords": "N 38° 52.100 W 077° 01.200"}
+- NEVER duplicate an item between stage.inputs and stage.questions, and NEVER put stage questions in top-level questions:
+  * Values that feed a coordinate formula or puzzle step -> stage.inputs ONLY.
+  * Questions answered and sent to the cache owner (EarthCache/Virtual/owner-verification/required photo) -> stage.questions ONLY.
+
+STAGE INPUTS & PER-INPUT MATH (ops)
+Place each input on the stage where the finder observes it. Values carry forward automatically to later stages of the same cache, so the final stage can contain only coordinate formulas and no repeated inputs. If a later stage reuses a variable letter, that stage supplies the new value.
+Make every label a complete field instruction with the object/location, action, ambiguity-resolving detail and how the result becomes the letter; never use sparse labels like "Value of A":
+  {"l": "Year on the plaque", "L": "ABCD"}                       digits fill the letters, one digit per letter
+  {"l": "Number of steps", "L": "E", "num": true}                ONE letter holding a whole number of any length
+  {"l": "Count windows, ×2 then +3", "L": "F", "num": true, "ops": ["×2", "+3"]}   applies math to the observed input; shown live under the field and used in later formulas
+  {"l": "Date", "L": "ABCDEFG", "date": true}                    a date typed as M DD YYYY
+  {"l": "Words on the plaque", "kind": "text"}                   a free-text field observation or checker response
+Supported ops values (applied left-to-right): "+N", "-N", "×N", "÷N", "digit sum", "last N", "letters", "alphabet", "count <char>".
+N and W (or S and E) are coordinate formulas written as "<degrees> <minutes>.<decimals>". Example: listing "N 38° 52.(A+B)C W 077° 01.DE(F-G)" becomes "N": "38 52.(A+B)C", "W": "077 01.DE(F-G)". Letters are variables; round brackets are arithmetic (+ - * / %, nesting allowed).
+
+STAGE QUESTIONS (COMPILED FOR COPY ANSWERS / SEND TO OWNER)
+Each entry in stage.questions is a rich question object (an EarthCache can have multiple stages with several questions per stage; all stage.questions compile in order when copying answers):
+  {"id": "q1", "n": "1", "title": "Short heading", "prompt": "Complete question or task", "location": "Where to stand/look", "context": "Helpful listing details", "type": "text"|"textarea"|"number"|"choice"|"confirmation"|"image"}
+- If a question needs several separate answers, add "answerFields": [{"id":"depth","label":"Measured depth","type":"number","unit":"in"}].
+- If answer choices are listed, add "options": [{"label":"A","text":"..."}].
+- Include required photo tasks with type "image"; the app opens the camera and exports "Photo will be attached to log!".
+- Exclude only rules, spoiler warnings, and instructions about how to send.
 
 EXAMPLE OF A COMPLETE OUTPUT
 ` + SAMPLE.replace(/\n\s*"trips"[\s\S]*$/, '\n}') + `
 
 CACHE DETAILS TO CONVERT (paste below this line)
 `;
+
+/* ---------- on-demand private GitHub save sync ----------
+   Credentials stay ONLY in localStorage under GH_KEY, never inside DB, exports, or pushes.
+   Nothing runs automatically — push and pull happen only when requested by the user. */
+const GH_KEY = KEY + ':gh';
+let GH_BUSY = false;
+function ghConfig() {
+  const def = {repo: '', branch: 'main', path: 'geocache-field-save.json', token: '', lastSha: '', lastSync: ''};
+  try { return Object.assign(def, JSON.parse(localStorage.getItem(GH_KEY) || 'null') || {}); } catch (_) { return def; }
+}
+function ghSaveConfig(cfg) { try { localStorage.setItem(GH_KEY, JSON.stringify(cfg)); return true; } catch (_) { return false; } }
+function ghClearConfig() { try { localStorage.removeItem(GH_KEY); } catch (_) {} }
+function ghValidate(cfg) {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cfg.repo.trim())) return 'Enter a repository as owner/repo (for example, yourname/my-private-saves).';
+  if (!cfg.branch.trim() || /\s/.test(cfg.branch.trim())) return 'Enter a valid branch name (for example, main).';
+  const path = cfg.path.trim().replace(/^\/+/, '');
+  if (!path || path.split('/').some(seg => !seg || seg === '.' || seg === '..')) return 'Enter a valid file path (for example, geocache-field-save.json).';
+  if (!cfg.token.trim()) return 'Enter a fine-grained GitHub Personal Access Token for this repository.';
+  return '';
+}
+function utf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(str), chunks = [];
+  for (let i = 0; i < bytes.length; i += 0x8000) chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)));
+  return btoa(chunks.join(''));
+}
+function base64ToUtf8(b64) {
+  const bin = atob(String(b64).replace(/\s+/g, '')), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+function ghHeaders(token) {
+  return {'Authorization': 'Bearer ' + token.trim(), 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'};
+}
+function ghContentURL(cfg, withRef) {
+  const [owner, repo] = cfg.repo.trim().split('/');
+  const encodedPath = cfg.path.trim().replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+  return `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}${withRef ? '?ref=' + encodeURIComponent(cfg.branch.trim()) : ''}`;
+}
+function ghSetStatus(msg, cls = 'note') {
+  const el = document.getElementById('gh-status');
+  if (el) { el.className = cls; el.textContent = msg; }
+}
+async function ghFetchMeta(cfg) {
+  const res = await fetch(ghContentURL(cfg, true), {headers: ghHeaders(cfg.token)});
+  if (res.status === 404) return {exists: false, sha: ''};
+  if (!res.ok) { const err = await res.json().catch(() => ({})); throw Error(err.message || ('GitHub returned HTTP ' + res.status)); }
+  const data = await res.json();
+  return {exists: true, sha: data.sha || '', content: data.content || '', encoding: data.encoding || '', size: data.size || 0};
+}
+async function ghPull() {
+  if (GH_BUSY) return;
+  const cfg = ghConfig(), bad = ghValidate(cfg);
+  if (bad) { ghSetStatus(bad, 'note warn'); return; }
+  GH_BUSY = true; ghSetStatus('Pulling save from GitHub…');
+  try {
+    const meta = await ghFetchMeta(cfg);
+    if (!meta.exists) { ghSetStatus('No save file found at that path yet. Push once to create it.', 'note warn'); return; }
+    let b64 = meta.content;
+    if (!b64 && meta.sha) {
+      const [owner, repo] = cfg.repo.trim().split('/');
+      const blobRes = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(meta.sha)}`, {headers: ghHeaders(cfg.token)});
+      if (!blobRes.ok) throw Error('Could not download large save blob (HTTP ' + blobRes.status + ')');
+      const blobData = await blobRes.json();
+      b64 = blobData.content || '';
+    }
+    if (!b64) throw Error('Remote file was empty.');
+    const text = base64ToUtf8(b64);
+    const r = await importSave(text, {mode: 'merge', dest: 'file'});
+    if (!r.ok) { ghSetStatus('Pull failed: ' + r.msg, 'note warn'); return; }
+    cfg.lastSha = meta.sha; cfg.lastSync = new Date().toISOString(); ghSaveConfig(cfg);
+    render();
+    const pending = (DB.conflicts || []).filter(c => !c.resolved).length;
+    ghSetStatus(`Pulled (${meta.sha.slice(0, 7)}): ${r.msg}` + (pending ? ` · ${pending} conflict(s) to review below.` : ''), 'note okm');
+  } catch (e) {
+    ghSetStatus('Pull failed: ' + e.message, 'note warn');
+  } finally { GH_BUSY = false; }
+}
+async function ghPush() {
+  if (GH_BUSY) return;
+  const cfg = ghConfig(), bad = ghValidate(cfg);
+  if (bad) { ghSetStatus(bad, 'note warn'); return; }
+  GH_BUSY = true; ghSetStatus('Preparing full save (with images)…');
+  try {
+    const out = await buildSaveFull('all', true);
+    const json = JSON.stringify(out, null, 2);
+    if (cfg.token.trim() && json.includes(cfg.token.trim())) throw Error('Refusing to push: token detected in payload.');
+    const bytes = new TextEncoder().encode(json).length, mb = bytes / (1024 * 1024);
+    if (mb > 95) { ghSetStatus(`Save is ${mb.toFixed(1)} MB, which exceeds GitHub’s 100 MB file limit. Remove unused images or use portable exports.`, 'note warn'); return; }
+    if (mb > 50) toast(`Heads up: save is ${mb.toFixed(1)} MB (GitHub limit is 100 MB).`);
+    ghSetStatus(`Checking remote save (${mb.toFixed(2)} MB)…`);
+    const meta = await ghFetchMeta(cfg);
+    if (meta.exists && (!cfg.lastSha || meta.sha !== cfg.lastSha)) {
+      ghSetStatus(cfg.lastSha
+        ? 'Remote save changed since your last pull/push. Pull from GitHub first to merge changes before pushing.'
+        : 'A save file already exists in this repository. Pull from GitHub first so you do not overwrite it.', 'note warn');
+      return;
+    }
+    ghSetStatus(`Pushing ${mb.toFixed(2)} MB to GitHub…`);
+    const body = {
+      message: 'Update geocache field save (' + new Date().toISOString() + ')',
+      content: utf8ToBase64(json),
+      branch: cfg.branch.trim(),
+      ...(meta.exists && meta.sha ? {sha: meta.sha} : {})
+    };
+    const res = await fetch(ghContentURL(cfg, false), {
+      method: 'PUT',
+      headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw Error(err.message || ('GitHub returned HTTP ' + res.status)); }
+    const data = await res.json();
+    cfg.lastSha = data.content?.sha || ''; cfg.lastSync = new Date().toISOString(); ghSaveConfig(cfg);
+    UI.lastExport = Date.now(); save();
+    render();
+    ghSetStatus(`Pushed ${mb.toFixed(2)} MB (${cfg.lastSha.slice(0, 7)}) at ${new Date(cfg.lastSync).toLocaleTimeString()}.`, 'note okm');
+  } catch (e) {
+    ghSetStatus('Push failed: ' + e.message, 'note warn');
+  } finally { GH_BUSY = false; }
+}
+function ghSyncHTML() {
+  const cfg = ghConfig(), connected = !!(cfg.repo && cfg.token);
+  return `<div class="panel" id="gh-sync"><h3>Private GitHub save sync (on-demand)</h3>
+    <p class="note" style="margin-top:0">Push or pull your full save (including images) from a private GitHub repository whenever you want — nothing syncs automatically. Create a <b>fine-grained Personal Access Token</b> scoped to <b>only</b> your private save repo with <b>Contents: Read and write</b>. Your token stays in this browser only and is never exported or pushed.</p>
+    <div class="grid">
+      <label>Private repository<input type="text" id="gh-repo" value="${esc(cfg.repo)}" placeholder="username/private-geocache-saves" autocomplete="off" spellcheck="false"></label>
+      <label>Branch<input type="text" id="gh-branch" value="${esc(cfg.branch)}" placeholder="main" autocomplete="off" spellcheck="false"></label>
+      <label>Save file path<input type="text" id="gh-path" value="${esc(cfg.path)}" placeholder="geocache-field-save.json" autocomplete="off" spellcheck="false"></label>
+      <label>Fine-grained token<input type="password" id="gh-token" value="${esc(cfg.token)}" placeholder="github_pat_…" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <div class="btns" style="margin-top:8px">
+      <button class="btn" data-act="gh-save">Save connection</button>
+      <button class="btn pri" data-act="gh-pull" ${connected ? '' : 'disabled'}>Pull from GitHub</button>
+      <button class="btn pri" data-act="gh-push" ${connected ? '' : 'disabled'}>Push to GitHub</button>
+      ${connected ? '<button class="btn danger" data-act="gh-disconnect">Disconnect</button>' : ''}
+    </div>
+    <div id="gh-status" class="note" role="status">${cfg.lastSync ? `Last synced ${esc(new Date(cfg.lastSync).toLocaleString())}${cfg.lastSha ? ' · ' + esc(cfg.lastSha.slice(0, 7)) : ''}` : (connected ? 'Connected. Tap Pull or Push when ready.' : 'Not connected.')}</div>
+  </div>`;
+}
+
 function renderData() {
   let hasUndo = false; try { hasUndo = !!localStorage.getItem(UNDO_KEY); } catch (e) {}
   const lastBackup = Math.max(UI.lastExport || 0, UI.lastTextExport || 0);
@@ -2784,7 +3282,7 @@ function renderData() {
     <h3>Smaller portable saves</h3><p class="note">Transfer a small text save for answers, progress and cache details. Transfer its image pack once per device, then again when you add or change photos. Image IDs link the two files. Gzip compression preserves image quality; your existing full JSON backups still work.</p>
     <div class="btns"><button class="btn" data-act="export-text">Download text save</button><button class="btn" data-act="export-media">Download image pack</button><button class="btn" data-act="export-gzip">Download compressed full backup</button></div><div id="portable-status" class="note" role="status"></div>
   </div>
-  ${syncReviewHTML()}<div class="panel"><h3 style="margin-top:0">Import</h3>
+  ${ghSyncHTML()}${syncReviewHTML()}<div class="panel"><h3 style="margin-top:0">Import</h3>
     <div class="seg"><label><input type="radio" name="impmode" value="merge" ${mode === 'merge' ? 'checked' : ''}> Add to existing save</label><label><input type="radio" name="impmode" value="replace" ${mode === 'replace' ? 'checked' : ''}> Replace everything</label></div>
     <label class="slab">Where do imported caches go?<select id="impdest">
       <option value="file" ${dest === 'file' ? 'selected' : ''}>Keep the file’s lists (others stay unlisted)</option>
@@ -2814,6 +3312,7 @@ function renderData() {
 function render() {
   THUMB_OBSERVER?.disconnect();
   upgradeMetroTour();
+  migrateAllCaches();
   ['plan', 'field', 'data'].forEach(t => $('#t-' + t).classList.toggle('on', UI.tab === t));
   UI.tab === 'plan' ? renderPlan() : UI.tab === 'data' ? renderData() : renderField();
   refreshHeader(); renderDrawer();
@@ -2867,7 +3366,7 @@ function detailsModal(code) {
     <div class="btns" style="margin-top:12px"><button class="btn pri" data-act="savedetails" data-code="${code}">Save</button><button class="btn" data-act="closemodal">Cancel</button></div>`);
 }
 function stagesModal(code) {
-  openModal(`<h2>Edit stages</h2><div class="btns" style="margin-bottom:8px"><button class="btn sm" data-act="suggest" data-code="${code}">Suggest from description</button></div><p class="note" style="margin-top:0">One block per stage. <code># Title</code>, <code>note:</code>, <code>in: Label | ABCD</code> (add <code>| date</code> for M DD YYYY), <code>N:</code> and <code>W:</code> formulas (letters and <code>(A-B)</code> groups; coordinates like <code>38.52.957</code>) or <code>coords: N 38° 52.957 W 076° 58.664</code> for a fixed location.</p>
+  openModal(`<h2>Edit stages</h2><div class="btns" style="margin-bottom:8px"><button class="btn sm" data-act="suggest" data-code="${code}">Suggest from description</button></div><p class="note" style="margin-top:0">One block per stage. <code># Title</code>, <code>note:</code>, <code>in: Label | ABCD</code> (add <code>| date</code> for M DD YYYY; add a line <code>calc: ×2, +3</code> under it to apply math to the number entered first), <code>N:</code> and <code>W:</code> formulas (letters and <code>(A-B)</code> groups; coordinates like <code>38.52.957</code>) or <code>coords: N 38° 52.957 W 076° 58.664</code> for a fixed location.</p>
     <textarea id="stext" rows="14" class="dtext" style="white-space:pre">${esc(stagesToText(C(code).stages))}</textarea>
     <div class="btns" style="margin-top:12px"><button class="btn pri" data-act="savestages" data-code="${code}">Save</button><button class="btn" data-act="closemodal">Cancel</button></div>`);
 }
@@ -2937,8 +3436,8 @@ document.addEventListener('click', async e => {
     if (win) { win.opener=null; win.location.href=url; } else if (url) window.open(url, '_blank', 'noopener'); return;
   }
   if (act === 'editq') { const k = code + '|' + el.dataset.qid; EDIT[k] = !EDIT[k]; rerenderCard(code); return; }
-  if (act === 'delq') { const c = C(code); c.questions = c.questions.filter(q => q.id !== el.dataset.qid); if (prog(code).ans) delete prog(code).ans[el.dataset.qid]; delete EDIT[code + '|' + el.dataset.qid]; save(); rerenderCard(code); return; }
-  if (act === 'addq') { const q = {id: 'q' + uid(), n: '', prompt: 'New question', title: '', type: 'text', location: '', context: '', instructions: '', options: [], answerFields: []}; C(code).questions.push(q); EDIT[code + '|' + q.id] = true; save(); rerenderCard(code); return; }
+  if (act === 'delq') { const c = C(code), hit = findQuestion(code, el.dataset.qid); if (hit?.stage) hit.stage.questions = hit.stage.questions.filter(q => q.id !== el.dataset.qid); else c.questions = (c.questions || []).filter(q => q.id !== el.dataset.qid); if (prog(code).ans) delete prog(code).ans[el.dataset.qid]; delete EDIT[code + '|' + el.dataset.qid]; save(); rerenderCard(code); return; }
+  if (act === 'addq') { const c = C(code); c.stages = c.stages || []; let st = el.dataset.sid ? c.stages.find(s => s.id === el.dataset.sid) : c.stages.at(-1); if (!st) { st = {id: 's' + (c.stages.length + 1), title: 'Questions', note: '', desc: '', no_location: c.lat == null && c.lon == null, inputs: [], questions: [], choices: [], N: '', S: '', W: '', E: '', coords: '', finalDetails: '', checker: []}; c.stages.push(st); } st.questions = st.questions || []; const q = {id: 'q' + uid(), n: '', prompt: 'New question', title: '', type: 'text', location: '', context: '', instructions: '', options: [], answerFields: [], send: true}; st.questions.push(q); EDIT[code + '|' + q.id] = true; save(); rerenderCard(code); return; }
   if (act === 'pickemoji') { const i = g('temoji'); if (i) i.value = el.dataset.e; return; }
   if (act === 'edit-details') { detailsModal(code); return; }
   if (act === 'savedetails') {
@@ -2954,6 +3453,16 @@ document.addEventListener('click', async e => {
     dismissButtonConfirmation(); box.value = stagesToText(st, false); toast(st.length + ' stage' + (st.length > 1 ? 's' : '') + ' suggested — check them'); return;
   }
   if (act === 'stages-ok') { C(code).auto_stages = false; save(); rerenderCard(code); return; }
+  if (act === 'gh-save') {
+    const prev = ghConfig();
+    const next = {repo: (g('gh-repo')?.value || '').trim(), branch: (g('gh-branch')?.value || 'main').trim() || 'main', path: (g('gh-path')?.value || 'geocache-field-save.json').trim() || 'geocache-field-save.json', token: (g('gh-token')?.value || '').trim(), lastSha: prev.lastSha, lastSync: prev.lastSync};
+    if (next.repo !== prev.repo || next.branch !== prev.branch || next.path !== prev.path) { next.lastSha = ''; next.lastSync = ''; }
+    const bad = ghValidate(next); if (bad) { ghSetStatus(bad, 'note warn'); return; }
+    ghSaveConfig(next); render(); ghSetStatus('GitHub connection saved to this browser only.', 'note okm'); return;
+  }
+  if (act === 'gh-pull') { ghPull(); return; }
+  if (act === 'gh-push') { ghPush(); return; }
+  if (act === 'gh-disconnect') { ghClearConfig(); render(); ghSetStatus('Disconnected and removed token from this browser.'); return; }
   if (act === 'copy-prompt') { await copyText(AI_PROMPT); return; }
   if (act === 'edit-stage-text') { const k = code + '|' + el.dataset.sid; EDITMD[k] = !EDITMD[k]; const open = [...document.querySelectorAll(`#card-${code} details.stage`)].map(d => d.open); rerenderCard(code); document.querySelectorAll(`#card-${code} details.stage`).forEach((d, i) => { d.open = open[i] || d.open; }); if (EDITMD[k]) { const t = document.querySelector(`#card-${code} .mdta[data-mdf^="${code}|${el.dataset.sid}|desc"]`); if (t) t.focus(); } return; }
   if (act === 'addtolist') { addToListModal(code); return; }
@@ -2978,11 +3487,11 @@ document.addEventListener('click', async e => {
   if (act === 'reopen') { PR(code).logged=false;delete SESSION[code];save();rerenderCard(code);renderDrawer();toast('Log status undone');return; }
   if (act === 'viewimg') { openViewer(code, +el.dataset.i); return; }
   if (act === 'vclose') { closeViewer(); return; }
-  if (act === 'vfit') { vwFit(); return; }
+  if (act === 'vrot') { vwRotate(); return; }
   if (act === 'vdel') {
     if (ARMED !== 'vdel') { showButtonConfirmation(el, () => { ARMED = 'vdel'; el.dataset.confirm='1'; el.setAttribute('aria-label','Confirm delete image'); el.title='Tap again to delete'; toast('Tap the delete icon again to delete this image'); }, () => { if (ARMED === 'vdel') ARMED = ''; if (el.isConnected) { delete el.dataset.confirm; el.setAttribute('aria-label','Delete image'); el.title='Delete image'; } }, 3000); return; }
     dismissButtonConfirmation(); const c = C(VW.code), im = c.images[VW.i]; c.images.splice(VW.i, 1); await imgDel(im.id); save();
-    if (c.images.length) openViewer(VW.code, Math.min(VW.i, c.images.length - 1)); else closeViewer(); return;
+    if (c.images.length) vwShow(Math.min(VW.i, c.images.length - 1)); else closeViewer(); return;
   }
   if (act === 'exp-dl' || act === 'exp-copy' || act === 'exp-all') {
     const scope = act === 'exp-all' ? 'all' : (g('expscope') || {value: 'all'}).value, withImg = act === 'exp-all' || !g('expimg') || g('expimg').checked;
@@ -3059,11 +3568,11 @@ document.addEventListener('keydown', e => {
 document.addEventListener('input', e => {
   const t = e.target, d = t.dataset;
   if (d.mdf) { const [c, sid, f] = d.mdf.split('|'); if (sid === '_') { PR(c).notes = t.value; t.previousElementSibling.innerHTML = mdMarkup(t.value); autogrow(t); scheduleSave(); return; } const st = C(c).stages.find(x => x.id === sid); if (st) { st[f] = f === 'note' ? t.value.replace(/\n/g, ' ') : t.value; if (f === 'note' && t.value !== st[f]) t.value = st[f]; t.previousElementSibling.innerHTML = mdMarkup(t.value); autogrow(t); scheduleSave(); } return; }
-  if (d.ans) { const [c, q] = d.ans.split('|'); PR(c).ans[q] = t.value; autogrow(t); scheduleSave(); refreshCard(c); return; }
-  if (d.qprompt) { const [c, q] = d.qprompt.split('|'), qq = C(c).questions.find(x => x.id === q); if (qq) { qq.prompt = t.value; const qt = t.closest('.task').querySelector('.qt'); if (qt && !qq.title) qt.textContent = t.value || 'Photo task'; scheduleSave(); refreshCard(c); } return; }
-  if (d.qfield) { const [c, q, f] = d.qfield.split('|'), qq = C(c).questions.find(x => x.id === q); if (qq) { qq[f] = t.value; if (f === 'title') { const qt = t.closest('.task')?.querySelector('.qt'); if (qt) qt.textContent = t.value || qq.prompt || 'Photo task'; } scheduleSave(); refreshCard(c); } return; }
-  if (d.afield) { const [c, q, f] = d.afield.split('|'), p = PR(c); if (!p.ans[q] || typeof p.ans[q] !== 'object') p.ans[q] = {}; p.ans[q][f] = t.value; scheduleSave(); refreshCard(c); return; }
-  if (d.qnum) { const [c, q] = d.qnum.split('|'), qq = C(c).questions.find(x => x.id === q); if (qq) { qq.n = t.value.trim().replace(/[.):]+$/, ''); const n = t.closest('.task').querySelector('.n'); if (n) n.textContent = qq.n || ''; scheduleSave(); refreshCard(c); } return; }
+  if (d.ans) { const [c, q] = d.ans.split('|'); PR(c).ans[q] = t.value; autogrow(t); scheduleSave(); refreshCard(c); const h = findQuestion(c, q); if (h?.stage) updateStageCompletion(c, h.stage.id); return; }
+  if (d.qprompt) { const [c, q] = d.qprompt.split('|'), qq = findQuestion(c, q)?.q; if (qq) { qq.prompt = t.value; const qt = t.closest('.task').querySelector('.qt'); if (qt && !qq.title) qt.textContent = t.value || 'Photo task'; scheduleSave(); refreshCard(c); } return; }
+  if (d.qfield) { const [c, q, f] = d.qfield.split('|'), qq = findQuestion(c, q)?.q; if (qq) { qq[f] = t.value; if (f === 'title') { const qt = t.closest('.task')?.querySelector('.qt'); if (qt) qt.textContent = t.value || qq.prompt || 'Photo task'; } scheduleSave(); refreshCard(c); } return; }
+  if (d.afield) { const [c, q, f] = d.afield.split('|'), p = PR(c); if (!p.ans[q] || typeof p.ans[q] !== 'object') p.ans[q] = {}; p.ans[q][f] = t.value; scheduleSave(); refreshCard(c); const h = findQuestion(c, q); if (h?.stage) updateStageCompletion(c, h.stage.id); return; }
+  if (d.qnum) { const [c, q] = d.qnum.split('|'), qq = findQuestion(c, q)?.q; if (qq) { qq.n = t.value.trim().replace(/[.):]+$/, ''); const n = t.closest('.task').querySelector('.n'); if (n) n.textContent = qq.n || ''; scheduleSave(); refreshCard(c); } return; }
   if(d.soriginal){const [code,sid]=d.soriginal.split('|');const p=PR(code);p.st[sid]=p.st[sid]||{in:{},done:false};p.st[sid].original=t.value;scheduleSave();refreshStageResults(code);return;}
   if(d.sbase){const [code,sid]=d.sbase.split('|');const p=PR(code);p.st[sid]=p.st[sid]||{in:{},done:false};p.st[sid].base=t.value;scheduleSave();refreshStageResults(code);return;}
   if(d.sresolved){const [code,sid]=d.sresolved.split('|');const p=PR(code);p.st[sid]=p.st[sid]||{in:{},done:false};p.st[sid].solved=t.value;scheduleSave();refreshStageResults(code);return;}
@@ -3081,9 +3590,9 @@ document.addEventListener('change', async e => {
   const t = e.target, d = t.dataset;
   if(d.metroCheck!=null){setMetroDone(+d.metroCheck,t.checked,t.closest('label')||t);return;}
   if(d.metroPhoto!=null){const i=+d.metroPhoto;await attachImages(METRO_CODE,[...t.files],{kind:'answer',qid:'q'+(i+1),from:t.closest('label')});t.value='';return;}
-  if (d.qtype) { const [c, q] = d.qtype.split('|'), qq = C(c).questions.find(x => x.id === q); if (qq) { qq.type = t.value; save(); rerenderCard(c); } return; }
+  if (d.qtype) { const [c, q] = d.qtype.split('|'), qq = findQuestion(c, q)?.q; if (qq) { qq.type = t.value; save(); rerenderCard(c); } return; }
   if (d.qphoto) { const [c, q] = d.qphoto.split('|'); attachImages(c, [...t.files], {kind: 'answer', qid: q}); t.value = ''; return; }
-  if (d.acheck) { const [c, q] = d.acheck.split('|'); PR(c).ans[q] = t.checked ? 'Confirmed' : ''; save(); refreshCard(c); return; }
+  if (d.acheck) { const [c, q] = d.acheck.split('|'); PR(c).ans[q] = t.checked ? 'Confirmed' : ''; save(); refreshCard(c); const h = findQuestion(c, q); if (h?.stage) updateStageCompletion(c, h.stage.id); return; }
   if (d.schoice) { const [c, s] = d.schoice.split('|'), p = PR(c), st = p.st[s] || (p.st[s] = {in: {}, done: false}); st.in._choice = t.value; save(); refreshStageResults(c); return; }
   if (d.attach) { attachImages(d.attach, [...t.files]); t.value = ''; return; }
   if (d.sdone) {
@@ -3191,12 +3700,12 @@ function fillIssues(c) {
   const a=[...(c.extra?.audit_notes||[])];
   if (c.lat==null || c.lon==null) a.push('Posted coordinates missing');
   if (!c.description) a.push('Listing description missing');
-  if (!isMetroTour(c.code) && ['Virtual','EarthCache'].includes(c.type) && !(c.questions||[]).length) a.push('Questions need preparation');
+  if (!isMetroTour(c.code) && ['Virtual','EarthCache'].includes(c.type) && !qList(c.code).length) a.push('Questions need preparation');
   if (['Multi','Puzzle'].includes(c.type) && !(c.stages||[]).length) a.push('Stages need preparation');
   if (c.auto_stages) a.push('Automatically suggested stages need review');
-  const photoMissing=(c.questions||[]).filter(q=>q.type==='image' && !(c.images||[]).some(im=>im.qid===q.id));
+  const photoMissing=qList(c.code).filter(q=>q.type==='image' && !(c.images||[]).some(im=>im.qid===q.id));
   if(photoMissing.length) a.push(photoMissing.length+' photo task(s) have no attached photo');
-  const orphan = Object.keys(prog(c.code).ans||{}).filter(id=>!(c.questions||[]).some(q=>q.id===id)&&!(isMetroTour(c.code)&&/^q(?:[1-9]|1[0-6])$/.test(id)));
+  const orphan = Object.keys(prog(c.code).ans||{}).filter(id=>!qList(c.code).some(q=>q.id===id)&&!(isMetroTour(c.code)&&/^q(?:[1-9]|1[0-6])$/.test(id)));
   if (orphan.length) a.push(orphan.length+' saved answer(s) have no matching question; retained in export');
   const orphanStages = Object.keys(prog(c.code).st||{}).filter(id=>!(c.stages||[]).some(s=>s.id===id));
   if (orphanStages.length) a.push(orphanStages.length+' saved stage(s) have no matching definition; retained in export');
@@ -3205,10 +3714,15 @@ function fillIssues(c) {
   return a;
 }
 function fillHTML(c) { const a=fillIssues(c); return a.length?`<details class="warnbox"><summary>Data needs attention (${a.length})</summary>${a.map(x=>`<p>${esc(x)}</p>`).join('')}</details>`:''; }
+function migrationReportHTML() {
+  if (!MIGRATION_REPORT) return '';
+  const r = MIGRATION_REPORT;
+  return `<div class="panel" id="migration-report"><h3>Stage &amp; question upgrade complete</h3><p>Migrated ${r.caches} cache${r.caches === 1 ? '' : 's'} (${r.questions} question${r.questions === 1 ? '' : 's'}, ${r.answers} saved answer${r.answers === 1 ? '' : 's'} preserved). Prior records are kept in recovery below.</p></div>`;
+}
 function syncReviewHTML() {
   const pending=(DB.conflicts||[]).filter(c=>!c.resolved);
   const incomplete=Object.values(DB.caches).filter(c=>fillIssues(c).length);
-  return `<div class="panel"><h3>Save health &amp; mismatches</h3><p>${pending.length} unresolved progress mismatches · ${incomplete.length} caches need attention. Both versions stay in exports, including resolved mismatches and prior listing records.</p><details><summary>Previous listing versions (retained for recovery)</summary><p>These records preserve earlier descriptions, questions, stages and other listing fields when imports change them. Saved answers remain under their original IDs.</p><pre class="prev">${esc(JSON.stringify(DB.recovery || {}, null, 2))}</pre></details>
+  return migrationReportHTML() + `<div class="panel"><h3>Save health &amp; mismatches</h3><p>${pending.length} unresolved progress mismatches · ${incomplete.length} caches need attention. Both versions stay in exports, including resolved mismatches and prior listing records.</p><details><summary>Previous listing versions (retained for recovery)</summary><p>These records preserve earlier descriptions, questions, stages and other listing fields when imports change them. Saved answers remain under their original IDs.</p><pre class="prev">${esc(JSON.stringify(DB.recovery || {}, null, 2))}</pre></details>
   ${pending.map(c=>`<details><summary>${esc(c.code)} · ${esc(c.path.join(' / '))}</summary><p>Current: <code>${esc(JSON.stringify(c.local))}</code></p><p>Imported: <code>${esc(JSON.stringify(c.incoming))}</code></p><button class="btn sm" data-act="resolve-sync" data-id="${esc(c.id)}" data-side="local">Keep current</button> <button class="btn sm" data-act="resolve-sync" data-id="${esc(c.id)}" data-side="incoming">Use imported</button></details>`).join('')}
   <details><summary>Missing data and unmatched progress</summary>${incomplete.map(c=>`<p><b>${esc(c.code)}</b>: ${fillIssues(c).map(esc).join(' · ')}</p>`).join('')}</details></div>`;
 }
