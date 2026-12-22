@@ -87,7 +87,19 @@ def main(browser, origin):
     page.locator('[data-act="vrot"]').click(); page.wait_for_function("!VW.busy"); page.wait_for_timeout(100)
     assert page.evaluate("C('GCONE').images.at(-1).rotation") == 90
     assert 'rotate(90deg)' in page.evaluate("document.getElementById('vwimg').style.transform")
-    page.locator('[data-act="vclose"]').click(); page.wait_for_timeout(150)
+    # 2nd, 3rd, and 4th rotations advance monotonically to 360deg (never backwards to 0deg) while saving rotation=0
+    for expected_deg in (180, 270, 360):
+        page.locator('[data-act="vrot"]').click(); page.wait_for_function("!VW.busy"); page.wait_for_timeout(50)
+        assert f'rotate({expected_deg}deg)' in page.evaluate("document.getElementById('vwimg').style.transform")
+    assert page.evaluate("C('GCONE').images.at(-1).rotation") == 0
+    # rotate once more so 90deg persists across reload
+    page.locator('[data-act="vrot"]').click(); page.wait_for_function("!VW.busy"); page.wait_for_timeout(50)
+    assert page.evaluate("C('GCONE').images.at(-1).rotation") == 90
+    # tapping outside the rendered image bounds closes the preview
+    st_box = page.locator('#vwstage').bounding_box()
+    page.mouse.click(st_box['x'] + 6, st_box['y'] + 6)
+    page.wait_for_timeout(150)
+    assert page.locator('.vw').count() == 0
     page.reload(); page.evaluate("UI.tab='field'; UI.fieldCache='GCONE'; render();")
     assert page.evaluate("C('GCONE').images.at(-1).rotation") == 90
     assert 'rotate(90deg)' in page.evaluate('document.querySelector(\'img[data-imgid="uremote"]\').getAttribute("style") || ""')

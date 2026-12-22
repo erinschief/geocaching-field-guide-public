@@ -82,6 +82,7 @@ def check_image_backups(page):
         {"name": "saved.png", "mimeType": "image/png", "buffer": png}
     )
     expect(page.locator("#offline-status")).to_contain_text("6 saved on this device · 0 temporary · 1 missing")
+    page.locator("#sec-export > summary").click()
     with page.expect_download() as export:
         page.get_by_role("button", name="Download compressed full backup").click()
     backup = export.value.path().read_bytes()

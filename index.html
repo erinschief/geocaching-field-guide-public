@@ -921,6 +921,7 @@ const MODEL_PROCESSING_GUIDE = {
     "Put each variable input on the stage where the observation is made. Earlier-stage variables are automatically available to later formulas; do not duplicate every input on the final stage.",
     "Associate waypoints with stable stage ids using waypoint.stage. Keep notes and unknown waypoint fields even if coordinates are unavailable; preserve raw observations, ops/transformations, offset bases, checker results and stage progress.",
     "Put final-container or hide information in finalDetails and attach checker links to the applicable stage.",
+    "For Adventure Lab bonus/final caches that collect letter values from the Adventure Lab journal to compute final coordinates, use a SINGLE stage (with no_location: true) containing one input per letter, the final N/W formula, finalDetails, and checker links\u2014do not add a redundant empty second stage.",
     "Keep premium notes in personal_note and retain unknown fields rather than discarding them.",
     "Return valid geocache-field-save version 3 JSON and retain schema and model_processing_guide."
   ],
@@ -1009,13 +1010,30 @@ function qList(code) {
   if (stageQs.length) return stageQs;
   return (c.questions || []).filter(q => isFinalQuestion(c, q));
 }
+function consolidateRedundantFinalStage(c) {
+  if (!c || !Array.isArray(c.stages) || c.stages.length !== 2) return false;
+  const [s1, s2] = c.stages;
+  if (!(s1.inputs || []).length) return false;
+  if ((s2.inputs || []).length || (s2.questions || []).length || (s2.choices || []).length || s2.coords || s2.manual_coords || s2.offset) return false;
+  const sameFormula = (s1.N || s1.S) && s1.N === s2.N && s1.S === s2.S && s1.W === s2.W && s1.E === s2.E;
+  if (!sameFormula) return false;
+  if (s2.finalDetails) s1.finalDetails = [s1.finalDetails, s2.finalDetails].filter(Boolean).join('\n\n');
+  if (s2.desc && s2.desc !== s1.desc) s1.desc = [s1.desc, s2.desc].filter(Boolean).join('\n\n');
+  if (s2.note && s2.note !== s1.note) s1.note = [s1.note, s2.note].filter(Boolean).join(' · ');
+  const seen = new Set((s1.checker || []).map(x => x.url));
+  s1.checker = (s1.checker || []).concat((s2.checker || []).filter(x => x?.url && !seen.has(x.url) && seen.add(x.url)));
+  if (!s1.coords) s1.no_location = true;
+  c.stages = [s1];
+  return true;
+}
 function migrateCacheQuestions(c, p) {
   if (!c || isMetroTour(c.code)) return null;
   const legacyOwnerStages = (c.stages || []).filter(s => isOwnerAnswerStage(c, s) && (s.inputs || []).length > 0);
   const topAll = Array.isArray(c.questions) ? c.questions : [];
+  const collapsed = consolidateRedundantFinalStage(c);
   if (!topAll.length && !legacyOwnerStages.length) {
     if (!c.stage_questions_version) c.stage_questions_version = 1;
-    return null;
+    return collapsed ? {code: c.code, movedQuestions: 0, convertedOwner: 0, preservedAnswers: 0} : null;
   }
   const preSnap = structuredClone(c);
   const preProg = p ? structuredClone(p) : null;
@@ -2060,7 +2078,7 @@ function hydrateImages(root) {
    Gesture model and tuning follow the NewsBlur swipe reader's image viewer: max zoom 10x, double-tap toggles
    fit <-> 3.5x, double-tap-and-drag zooms, horizontal swipes browse only at fit zoom (zoomed drags pan),
    and a downward drag of 96px or more closes. */
-const VW = {code: null, i: 0, nw: 0, nh: 0, pose: {x: 0, y: 0, zoom: 1}, busy: false, seq: 0, nb: {}};
+const VW = {code: null, i: 0, nw: 0, nh: 0, rotAngle: 0, pose: {x: 0, y: 0, zoom: 1}, busy: false, seq: 0, nb: {}};
 const VWK = {tapWindow: 260, tapDistance: 40, drag: 9, maxZoom: 10, tapZoom: 3.5, zoomDrag: 120, gap: 24, dismiss: 96};
 const vwReduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const vwClamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -2070,7 +2088,7 @@ async function openViewer(code, i) {
   const c = C(code); if (!(c.images || [])[i]) return;
   const m = $('#modal');
   if (!m.contains(document.activeElement)) MODAL_RETURN = document.activeElement;
-  Object.assign(VW, {code, i, nw: 0, nh: 0, pose: {x: 0, y: 0, zoom: 1}, busy: false, nb: {}});
+  Object.assign(VW, {code, i, nw: 0, nh: 0, rotAngle: 0, pose: {x: 0, y: 0, zoom: 1}, busy: false, nb: {}});
   openModal(`<div class="vw" role="dialog" aria-modal="true" aria-label="Image viewer" tabindex="-1"><div class="vwbar"><b>${esc(c.name)}</b><span id="vwcount"></span><button class="vwx" data-act="vclose" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="vwstage" id="vwstage"><img id="vwnb" alt="" draggable="false" hidden><img id="vwimg" alt="" draggable="false"><div class="empty vwmsg" id="vwmsg" hidden></div></div>
     <div class="vwtools"><button data-act="vrot" id="vwrot" aria-label="Rotate image" title="Rotate image">${VW_ROTATE}</button><button class="danger" data-act="vdel" aria-label="Delete image" title="Delete image">${VW_TRASH}</button></div>
@@ -2101,16 +2119,23 @@ function vwRotFit(rot, nw, nh) {
 }
 function vwApply(animate) {
   const img = document.getElementById('vwimg'); if (!img) return;
-  const p = VW.pose, im = C(VW.code)?.images?.[VW.i], rot = vwRot(im), rf = vwRotFit(rot, VW.nw, VW.nh);
+  const p = VW.pose, rot = ((VW.rotAngle % 360) + 360) % 360, rf = vwRotFit(rot, VW.nw, VW.nh);
   img.style.transition = animate && !vwReduced() ? 'transform .2s cubic-bezier(.22,.7,.3,1)' : 'none';
-  img.style.transform = `translate(${p.x}px,${p.y}px) scale(${p.zoom * rf})${rot ? ` rotate(${rot}deg)` : ''}`;
+  img.style.transform = `translate(${p.x}px,${p.y}px) scale(${p.zoom * rf})${VW.rotAngle ? ` rotate(${VW.rotAngle}deg)` : ''}`;
+}
+function vwVisualSize(zoom) {
+  const st = document.getElementById('vwstage'); if (!st || !VW.nw) return null;
+  const W = st.clientWidth, H = st.clientHeight, f = Math.min(W / VW.nw, H / VW.nh);
+  const rot = ((VW.rotAngle % 360) + 360) % 360, rf = vwRotFit(rot, VW.nw, VW.nh);
+  return {W, H, vw: (rot % 180 ? VW.nh : VW.nw) * f * rf * zoom, vh: (rot % 180 ? VW.nw : VW.nh) * f * rf * zoom};
 }
 function vwLimit(zoom) {
-  const st = document.getElementById('vwstage'); if (!st || !VW.nw) return {x: 0, y: 0};
-  const W = st.clientWidth, H = st.clientHeight, f = Math.min(W / VW.nw, H / VW.nh);
-  const rot = vwRot(C(VW.code)?.images?.[VW.i]), rf = vwRotFit(rot, VW.nw, VW.nh);
-  const vw = (rot % 180 ? VW.nh : VW.nw) * f * rf * zoom, vh = (rot % 180 ? VW.nw : VW.nh) * f * rf * zoom;
-  return {x: Math.max(0, (vw - W) / 2), y: Math.max(0, (vh - H) / 2)};
+  const m = vwVisualSize(zoom); if (!m) return {x: 0, y: 0};
+  return {x: Math.max(0, (m.vw - m.W) / 2), y: Math.max(0, (m.vh - m.H) / 2)};
+}
+function vwInsideImage(at) {
+  const m = vwVisualSize(VW.pose.zoom); if (!m) return true;
+  return Math.abs(at.x - (m.W / 2 + VW.pose.x)) <= m.vw / 2 && Math.abs(at.y - (m.H / 2 + VW.pose.y)) <= m.vh / 2;
 }
 function vwConstrain(p) { const l = vwLimit(p.zoom); return {zoom: p.zoom, x: vwClamp(p.x, -l.x, l.x), y: vwClamp(p.y, -l.y, l.y)}; }
 function vwZoomFrom(base, zoom, origin, dest = origin) {
@@ -2130,7 +2155,7 @@ function vwHideNeighbor() { const nb = document.getElementById('vwnb'); if (nb) 
 async function vwShow(i, handoff) {
   const c = C(VW.code), im = (c?.images || [])[i], img = document.getElementById('vwimg'); if (!im || !img) return;
   const seq = ++VW.seq, msg = document.getElementById('vwmsg');
-  VW.i = i; VW.nw = VW.nh = 0; VW.nb = {};
+  VW.i = i; VW.nw = VW.nh = 0; VW.rotAngle = vwRot(im); VW.nb = {};
   document.getElementById('vwcount').textContent = `${i + 1}/${c.images.length}`;
   msg.hidden = true; img.hidden = false; img.alt = im.caption || im.name || '';
   const url = await imgURL(im);
@@ -2153,7 +2178,8 @@ async function vwRotate() {
     const blob = await imgGet(im.id);
     if (!blob) {
       if (!im.url) { toast('This image isn’t available to rotate'); return; }
-      im.rotation = (vwRot(im) + 90) % 360;
+      VW.rotAngle += 90;
+      im.rotation = ((VW.rotAngle % 360) + 360) % 360;
       im.modified = new Date().toISOString();
       VW.pose = {x: 0, y: 0, zoom: 1};
       vwApply(true);
@@ -2257,6 +2283,7 @@ function bindViewer() {
       return;
     }
     if (!cancelled && performance.now() - g.t <= 500 && VW.nw) {
+      if (!vwInsideImage(at)) { lastTap = null; closeViewer(); return; }
       if (g.doubleTap) {
         VW.pose = VW.pose.zoom > 1.01 ? {x: 0, y: 0, zoom: 1} : vwZoomFrom(VW.pose, VWK.tapZoom, at); vwApply(true);
       } else lastTap = {x: at.x, y: at.y, t: performance.now()};
@@ -3176,6 +3203,7 @@ Every progressive step is a stage. A stage may have an optional location, coordi
 - Question stage (EarthCache / Virtual / owner verification): {"id": "s1", "title": "Stop 1: Cliff", "coords": "N ... W ...", "questions": [...]}
 - Stage with NO location (answered anywhere, or summary questions): set "no_location": true and omit coords/N/W.
 - Any stage may also have "desc": Markdown text for that stage (links as [text](https://url)), "finalDetails" for final-container/hide details revealed after solving, and "checker": [{"label":"Certitude","url":"..."}].
+- Adventure Lab bonus / final cache: use ONE single stage (with "no_location": true) containing an input for each letter, the final N/W formula, "finalDetails", and any "checker" links — do not add a redundant empty second stage.
 - Location given outright: {"id": "s3", "title": "Stage 3", "coords": "N 38° 52.100 W 077° 01.200"}
 - NEVER duplicate an item between stage.inputs and stage.questions, and NEVER put stage questions in top-level questions:
   * Values that feed a coordinate formula or puzzle step -> stage.inputs ONLY.
@@ -3412,9 +3440,35 @@ function renderData() {
   const age = lastBackup ? Math.floor((Date.now() - lastBackup) / DAY) : null;
   const dest = UI.importDest || 'file', mode = UI.importMode || 'merge';
   $('#app').innerHTML = `
-  <div class="panel"><h1>Sync, import &amp; export</h1>
-    <p class="note" style="margin-top:0">Everything — caches with their descriptions, questions, answers, photo notes, multi-cache stages and formulas, lists, progress, and any saved map API key — lives in this browser as plain JSON. Export it anytime; it isn’t locked to this app. ${age == null ? 'No backup exported yet.' : `Last export: ${age === 0 ? 'today' : age + ' days ago'}.`} Treat exports containing an API key as private.</p>
-    <h3>Offline images</h3>
+  ${ghSyncHTML()}
+  <div class="panel" id="sec-import-panel"><details id="sec-import" ${PENDING_IMPORT ? 'open' : ''}><summary><h3 style="display:inline;margin:0">Import</h3></summary>
+    <div style="margin-top:10px">
+      <div class="seg"><label><input type="radio" name="impmode" value="merge" ${mode === 'merge' ? 'checked' : ''}> Add to existing save</label><label><input type="radio" name="impmode" value="replace" ${mode === 'replace' ? 'checked' : ''}> Replace everything</label></div>
+      <label class="slab">Where do imported caches go?<select id="impdest">
+        <option value="file" ${dest === 'file' ? 'selected' : ''}>Keep the file’s lists (others stay unlisted)</option>
+        <option value="solo" ${dest === 'solo' ? 'selected' : ''}>No list — leave them unlisted</option>
+        ${DB.trips.map(t => `<option value="${t.id}" ${dest === t.id ? 'selected' : ''}>Add to list: ${esc(listTitle(t))}</option>`).join('')}
+        <option value="new" ${dest === 'new' ? 'selected' : ''}>New list…</option></select></label>
+      <div class="newlist" ${dest === 'new' ? '' : 'hidden'}><input type="text" id="impemoji" class="emojiin" placeholder="🗺️" value="${esc(UI.importEmoji || '')}"><input type="text" id="impnew" placeholder="New list name" value="${esc(UI.importNew || '')}"></div>
+      <input type="file" id="impfile" accept=".json,.gz,application/json,application/gzip">
+      <textarea class="dtext" id="impbox" rows="5" placeholder="…or paste JSON here (a save, a list of caches, or one cache)">${esc(PENDING_IMPORT)}</textarea>
+      <div class="btns"><button class="btn pri" data-act="imp-go">Import</button><button class="btn" data-act="imp-paste">Paste from clipboard</button>${hasUndo ? '<button class="btn" data-act="imp-undo">Undo last import</button>' : ''}</div>
+      <div id="impmsg" class="note">${PENDING_IMPORT ? 'Loaded from link — pick where it goes, then tap Import.' : ''}</div>
+      <p class="note">Merge fills missing data and keeps both sides of mismatches. Review conflicting progress below before choosing which value to use. Replace everything uses the incoming library; export a backup first.</p>
+    </div>
+  </details></div>
+  <div class="panel" id="sec-export-panel"><details id="sec-export"><summary><h3 style="display:inline;margin:0">Export</h3></summary>
+    <div style="margin-top:10px">
+      <p class="note" style="margin-top:0">Everything — caches, answers, photo notes, stages, formulas, lists, progress, and any saved map API key — lives in this browser as plain JSON. ${age == null ? 'No backup exported yet.' : `Last export: ${age === 0 ? 'today' : age + ' days ago'}.`} Treat exports containing an API key as private.</p>
+      <select id="expscope">${[['all', 'Everything'], ...DB.trips.map(t => ['trip:' + t.id, 'List: ' + listTitle(t)]), ['unlisted', 'Caches not in a list']].map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>
+      <label class="chk"><input type="checkbox" id="expimg" checked> Include available image files</label>
+      <div class="btns"><button class="btn pri" data-act="exp-dl">Download .json</button><button class="btn" data-act="exp-copy">Copy to clipboard</button></div><div id="json-export-status" class="note" role="status"></div>
+      <h3>Smaller portable saves</h3><p class="note">Transfer a small text save for answers, progress and cache details. Transfer its image pack once per device, then again when you add or change photos. Image IDs link the two files. Gzip compression preserves image quality; your existing full JSON backups still work.</p>
+      <div class="btns"><button class="btn" data-act="export-text">Download text save</button><button class="btn" data-act="export-media">Download image pack</button><button class="btn" data-act="export-gzip">Download compressed full backup</button></div><div id="portable-status" class="note" role="status"></div>
+    </div>
+  </details></div>
+  ${syncReviewHTML()}
+  <div class="panel" id="sec-offline-panel"><h3 style="margin-top:0">Save images offline</h3>
     <p class="note">Import an image pack to save many image files at once. Downloading links only works when the image host allows this site to read the files.</p>
     <div class="btns">
       <button class="btn pri" data-act="offline-import">Import image pack</button>
@@ -3424,28 +3478,8 @@ function renderData() {
     <input type="file" id="offline-pack" accept=".json,.gz,application/json,application/gzip" hidden>
     <div id="offline-import-status" class="note" role="status"></div>
     <div id="offline-status" class="note" role="status"></div><div id="offline-details"></div>
-    <h3>Export</h3>
-    <select id="expscope">${[['all', 'Everything'], ...DB.trips.map(t => ['trip:' + t.id, 'List: ' + listTitle(t)]), ['unlisted', 'Caches not in a list']].map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>
-    <label class="chk"><input type="checkbox" id="expimg" checked> Include available image files</label>
-    <div class="btns"><button class="btn pri" data-act="exp-dl">Download .json</button><button class="btn" data-act="exp-copy">Copy to clipboard</button></div><div id="json-export-status" class="note" role="status"></div>
-    <h3>Smaller portable saves</h3><p class="note">Transfer a small text save for answers, progress and cache details. Transfer its image pack once per device, then again when you add or change photos. Image IDs link the two files. Gzip compression preserves image quality; your existing full JSON backups still work.</p>
-    <div class="btns"><button class="btn" data-act="export-text">Download text save</button><button class="btn" data-act="export-media">Download image pack</button><button class="btn" data-act="export-gzip">Download compressed full backup</button></div><div id="portable-status" class="note" role="status"></div>
   </div>
-  ${ghSyncHTML()}${syncReviewHTML()}<div class="panel"><h3 style="margin-top:0">Import</h3>
-    <div class="seg"><label><input type="radio" name="impmode" value="merge" ${mode === 'merge' ? 'checked' : ''}> Add to existing save</label><label><input type="radio" name="impmode" value="replace" ${mode === 'replace' ? 'checked' : ''}> Replace everything</label></div>
-    <label class="slab">Where do imported caches go?<select id="impdest">
-      <option value="file" ${dest === 'file' ? 'selected' : ''}>Keep the file’s lists (others stay unlisted)</option>
-      <option value="solo" ${dest === 'solo' ? 'selected' : ''}>No list — leave them unlisted</option>
-      ${DB.trips.map(t => `<option value="${t.id}" ${dest === t.id ? 'selected' : ''}>Add to list: ${esc(listTitle(t))}</option>`).join('')}
-      <option value="new" ${dest === 'new' ? 'selected' : ''}>New list…</option></select></label>
-    <div class="newlist" ${dest === 'new' ? '' : 'hidden'}><input type="text" id="impemoji" class="emojiin" placeholder="🗺️" value="${esc(UI.importEmoji || '')}"><input type="text" id="impnew" placeholder="New list name" value="${esc(UI.importNew || '')}"></div>
-    <input type="file" id="impfile" accept=".json,.gz,application/json,application/gzip">
-    <textarea class="dtext" id="impbox" rows="5" placeholder="…or paste JSON here (a save, a list of caches, or one cache)">${esc(PENDING_IMPORT)}</textarea>
-    <div class="btns"><button class="btn pri" data-act="imp-go">Import</button><button class="btn" data-act="imp-paste">Paste from clipboard</button>${hasUndo ? '<button class="btn" data-act="imp-undo">Undo last import</button>' : ''}</div>
-    <div id="impmsg" class="note">${PENDING_IMPORT ? 'Loaded from link — pick where it goes, then tap Import.' : ''}</div>
-    <p class="note">Merge fills missing data and keeps both sides of mismatches. Review conflicting progress below before choosing which value to use. Replace everything uses the incoming library; export a backup first.</p>
-  </div>
-  <div class="panel"><h3 style="margin-top:0">What a cache needs</h3>
+  <div class="panel" id="sec-guide-panel"><h3 style="margin-top:0">What a cache needs</h3>
     <p class="note" style="margin-top:0"><b>Minimum:</b> a <code>code</code> or a <code>name</code>. <b>Best low-effort input:</b> name, code, type and the full description — Multi and Puzzle caches get stages built from the description automatically (check them).</p>
     <div class="fg">${FIELD_GUIDE.map(([k, v]) => `<div><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join('')}</div>
     <details><summary>Prompt for an AI model (copy)</summary>
