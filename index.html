@@ -3440,6 +3440,7 @@ function renderData() {
   const age = lastBackup ? Math.floor((Date.now() - lastBackup) / DAY) : null;
   const dest = UI.importDest || 'file', mode = UI.importMode || 'merge';
   $('#app').innerHTML = `
+  <h1 style="margin:2px 2px 12px">Settings &amp; sync</h1>
   ${ghSyncHTML()}
   <div class="panel" id="sec-import-panel"><details id="sec-import" ${PENDING_IMPORT ? 'open' : ''}><summary><h3 style="display:inline;margin:0">Import</h3></summary>
     <div style="margin-top:10px">
