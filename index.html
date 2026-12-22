@@ -2093,16 +2093,24 @@ function closeViewer() {
   rerenderCard(VW.code);
 }
 function vwGo(dir) { const t = VW.i + dir; if (!VW.busy && (C(VW.code)?.images || [])[t]) vwShow(t); }
+function vwRot(im) { return ((+im?.rotation || 0) % 360 + 360) % 360; }
+function vwRotFit(rot, nw, nh) {
+  const st = document.getElementById('vwstage'); if (!st || !nw || !nh || rot % 180 === 0) return 1;
+  const W = st.clientWidth, H = st.clientHeight, f = Math.min(W / nw, H / nh);
+  return Math.min(W / (nh * f), H / (nw * f));
+}
 function vwApply(animate) {
   const img = document.getElementById('vwimg'); if (!img) return;
-  const p = VW.pose;
+  const p = VW.pose, im = C(VW.code)?.images?.[VW.i], rot = vwRot(im), rf = vwRotFit(rot, VW.nw, VW.nh);
   img.style.transition = animate && !vwReduced() ? 'transform .2s cubic-bezier(.22,.7,.3,1)' : 'none';
-  img.style.transform = `translate(${p.x}px,${p.y}px) scale(${p.zoom})`;
+  img.style.transform = `translate(${p.x}px,${p.y}px) scale(${p.zoom * rf})${rot ? ` rotate(${rot}deg)` : ''}`;
 }
 function vwLimit(zoom) {
   const st = document.getElementById('vwstage'); if (!st || !VW.nw) return {x: 0, y: 0};
   const W = st.clientWidth, H = st.clientHeight, f = Math.min(W / VW.nw, H / VW.nh);
-  return {x: Math.max(0, (VW.nw * f * zoom - W) / 2), y: Math.max(0, (VW.nh * f * zoom - H) / 2)};
+  const rot = vwRot(C(VW.code)?.images?.[VW.i]), rf = vwRotFit(rot, VW.nw, VW.nh);
+  const vw = (rot % 180 ? VW.nh : VW.nw) * f * rf * zoom, vh = (rot % 180 ? VW.nw : VW.nh) * f * rf * zoom;
+  return {x: Math.max(0, (vw - W) / 2), y: Math.max(0, (vh - H) / 2)};
 }
 function vwConstrain(p) { const l = vwLimit(p.zoom); return {zoom: p.zoom, x: vwClamp(p.x, -l.x, l.x), y: vwClamp(p.y, -l.y, l.y)}; }
 function vwZoomFrom(base, zoom, origin, dest = origin) {
@@ -2112,9 +2120,10 @@ function vwZoomFrom(base, zoom, origin, dest = origin) {
 function vwNeighbor(dir, dx) {
   const nb = document.getElementById('vwnb'), st = document.getElementById('vwstage'), url = VW.nb[dir];
   if (!nb || !url) return false;
+  const nim = C(VW.code)?.images?.[VW.i + dir], rot = vwRot(nim);
   if (nb.dataset.src !== url) { nb.dataset.src = url; nb.src = url; }
   nb.hidden = false; nb.style.transition = 'none';
-  nb.style.transform = `translate(${dx + dir * (st.clientWidth + VWK.gap)}px,0)`;
+  nb.style.transform = `translate(${dx + dir * (st.clientWidth + VWK.gap)}px,0)${rot ? ` rotate(${rot}deg)` : ''}`;
   return true;
 }
 function vwHideNeighbor() { const nb = document.getElementById('vwnb'); if (nb) { nb.hidden = true; nb.style.transition = 'none'; } }
@@ -2129,7 +2138,7 @@ async function vwShow(i, handoff) {
   const fail = text => { img.hidden = true; msg.textContent = text; msg.hidden = false; vwHideNeighbor(); };
   if (!url) { VW.pose = {x: 0, y: 0, zoom: 1}; vwApply(false); return fail('This image isn’t on this device. Import a save that includes images, or attach it again.'); }
   img.onerror = () => { if (seq === VW.seq) fail('Couldn’t load this image.'); };
-  img.onload = () => { if (seq === VW.seq) { VW.nw = img.naturalWidth; VW.nh = img.naturalHeight; } };
+  img.onload = () => { if (seq === VW.seq) { VW.nw = img.naturalWidth; VW.nh = img.naturalHeight; vwApply(false); } };
   img.src = url;
   if (handoff) { try { await img.decode(); } catch (_) {} if (seq !== VW.seq) return; }
   VW.nw = img.naturalWidth || VW.nw; VW.nh = img.naturalHeight || VW.nh;
@@ -2142,7 +2151,15 @@ async function vwRotate() {
   VW.busy = true; if (btn) btn.disabled = true;
   try {
     const blob = await imgGet(im.id);
-    if (!blob) { toast('This image isn’t stored on this device, so it can’t be rotated'); return; }
+    if (!blob) {
+      if (!im.url) { toast('This image isn’t available to rotate'); return; }
+      im.rotation = (vwRot(im) + 90) % 360;
+      im.modified = new Date().toISOString();
+      VW.pose = {x: 0, y: 0, zoom: 1};
+      vwApply(true);
+      save();
+      return;
+    }
     const bmp = await loadBitmap(blob), w0 = bmp.width, h0 = bmp.height, cv = document.createElement('canvas');
     cv.width = h0; cv.height = w0;
     const g = cv.getContext('2d'), png = /png/.test(blob.type);
@@ -2155,7 +2172,7 @@ async function vwRotate() {
     if (img && !vwReduced()) { img.style.transition = 'transform .2s ease'; img.style.transform += ' rotate(90deg)'; await new Promise(r => setTimeout(r, 200)); }
     await imgPut(im.id, out);
     EMBEDDED_PENDING.delete(im.id); if (DB.image_payloads) delete DB.image_payloads[im.id];
-    im.w = h0; im.h = w0; im.bytes = out.size; im.rotated = ((im.rotated || 0) + 90) % 360; im.modified = new Date().toISOString();
+    im.w = h0; im.h = w0; im.bytes = out.size; im.rotated = ((im.rotated || 0) + 90) % 360; delete im.rotation; im.modified = new Date().toISOString();
     save();
     if (document.getElementById('vwimg') && C(VW.code)?.images?.[VW.i] === im) await vwShow(VW.i);
   } catch (e) { toast('Couldn’t rotate this image'); if (document.getElementById('vwimg')) vwShow(VW.i); }
@@ -2447,7 +2464,8 @@ function rescaleMarkers(svg) {
 let MAP_MOVE_TIMER = null, MAP_WHEEL_TIMER = null, MAP_TILE_TIMER = null;
 function bindMapGestures() {
   const svg = document.getElementById('map'); if (!svg) return;
-  const points = new Map(); let baseline = null, changed = false, dz = null, tapDown = null;
+  const points = new Map(); let baseline = null, changed = false, dz = null, tapDown = null, zoomRaf = 0;
+  const cancelZoomAnim = () => { if (zoomRaf) { cancelAnimationFrame(zoomRaf); zoomRaf = 0; } };
   const view = () => svg.getAttribute('viewBox').split(/\s+/).map(Number);
   const world = (p, matrix) => new DOMPoint(p.x, p.y).matrixTransform(matrix);
   const middle = ps => ({x: ps.reduce((a,p) => a+p.x,0)/ps.length, y: ps.reduce((a,p) => a+p.y,0)/ps.length});
@@ -2474,6 +2492,7 @@ function bindMapGestures() {
   }
   svg.addEventListener('pointerdown', e => {
     if (e.button !== 0 || points.size >= 2) return;
+    cancelZoomAnim();
     if (!points.size) { clearTimeout(MAP_MOVE_TIMER); MAPMOVED = false; changed = false; }
     if (!e.target.closest('[data-act="mapmark"]')) MAPTAP = null;
     // Double-tap-and-hold: a second touch landing near the first tap arms one-finger zoom.
@@ -2511,11 +2530,27 @@ function bindMapGestures() {
     rescaleMarkers(svg);
   }, {passive:false});
   function zoomIn(cx, cy) {
+    cancelZoomAnim();
     const ctm = svg.getScreenCTM(); if (!ctm) return;
-    const v = view(), anchor = world({x: cx, y: cy}, ctm.inverse()), zoom = +svg.dataset.z + Math.log2(+svg.dataset.basew / v[2]);
+    const v0 = view(), anchor = world({x: cx, y: cy}, ctm.inverse()), zoom = +svg.dataset.z + Math.log2(+svg.dataset.basew / v0[2]);
     const scale = 2 ** (zoom - Math.min(22, zoom + 1));
-    svg.setAttribute('viewBox', `${anchor.x+(v[0]-anchor.x)*scale} ${anchor.y+(v[1]-anchor.y)*scale} ${v[2]*scale} ${v[3]*scale}`);
-    clearTimeout(MAP_WHEEL_TIMER); MAPTAP = null; updatePlanCamera(); renderPlan();
+    const v1 = [anchor.x + (v0[0] - anchor.x) * scale, anchor.y + (v0[1] - anchor.y) * scale, v0[2] * scale, v0[3] * scale];
+    clearTimeout(MAP_WHEEL_TIMER); MAPTAP = null;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      svg.setAttribute('viewBox', v1.join(' '));
+      updatePlanCamera(); renderPlan(); return;
+    }
+    const start = performance.now(), dur = 220;
+    const step = now => {
+      if (!svg.isConnected) { zoomRaf = 0; return; }
+      const t = Math.min(1, (now - start) / dur), e = 1 - (1 - t) ** 3;
+      const cur = v0.map((a, i) => a + (v1[i] - a) * e);
+      svg.setAttribute('viewBox', cur.join(' '));
+      rescaleMarkers(svg);
+      if (t < 1) { zoomRaf = requestAnimationFrame(step); return; }
+      zoomRaf = 0; updatePlanCamera(); renderPlan();
+    };
+    zoomRaf = requestAnimationFrame(step);
   }
   function finish(e) {
     if (!points.delete(e.pointerId)) return;
@@ -2532,6 +2567,7 @@ function bindMapGestures() {
   svg.addEventListener('lostpointercapture', e => { if (e.target === svg && !svg.hasPointerCapture(e.pointerId)) finish(e); });
   svg.addEventListener('wheel', e => {
     e.preventDefault(); MAPTAP = null; if (points.size) return;
+    cancelZoomAnim();
     const ctm = svg.getScreenCTM(); if (!ctm) return;
     const v = view(), anchor = world({x:e.clientX,y:e.clientY}, ctm.inverse());
     const zoom = +svg.dataset.z + Math.log2(+svg.dataset.basew/v[2]);
@@ -2709,7 +2745,7 @@ function waypointsHTML(code) {         // waypoints that aren't already shown in
 }
 function imagesHTML(code) {
   const ims = C(code).images || []; if (!ims.length) return '';
-  return `<details class="imagegroup" data-disclosure="photos" open><summary>Images (${ims.length})</summary><div class="thumbs">${ims.map((im, i) => `<button class="thumb" data-act="viewimg" data-code="${code}" data-i="${i}" aria-label="Open image ${i + 1}"><img data-imgid="${esc(im.id)}" loading="lazy" decoding="async" alt="${esc(im.caption || im.name)}">${im.caption ? `<span>${esc(im.caption)}</span>` : ''}</button>`).join('')}
+  return `<details class="imagegroup" data-disclosure="photos" open><summary>Images (${ims.length})</summary><div class="thumbs">${ims.map((im, i) => `<button class="thumb" data-act="viewimg" data-code="${code}" data-i="${i}" aria-label="Open image ${i + 1}"><img data-imgid="${esc(im.id)}" loading="lazy" decoding="async" alt="${esc(im.caption || im.name)}"${im.rotation ? ` style="transform:rotate(${vwRot(im)}deg)"` : ''}>${im.caption ? `<span>${esc(im.caption)}</span>` : ''}</button>`).join('')}
     <label class="thumb add" title="Add image">＋<input type="file" accept="image/*" multiple hidden data-attach="${code}"></label></div></details>`;
 }
 const gmaps = (lat, lon) => `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}&travelmode=walking`;

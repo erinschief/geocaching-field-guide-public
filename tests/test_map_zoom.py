@@ -12,8 +12,8 @@ def vbw(page):
     return page.evaluate("(()=>{const s=document.getElementById('map');return +s.dataset.z+Math.log2(+s.dataset.basew/s.viewBox.baseVal.width)})()")
 
 
-def run(browser, origin, touch):
-    ctx = browser.new_context(viewport={'width': 390 if touch else 1280, 'height': 844}, is_mobile=touch, has_touch=touch, reduced_motion='reduce')
+def run(browser, origin, touch, reduced=True):
+    ctx = browser.new_context(viewport={'width': 390 if touch else 1280, 'height': 844}, is_mobile=touch, has_touch=touch, reduced_motion='reduce' if reduced else 'no-preference')
     ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith(origin) else r.abort())
     page = ctx.new_page(); errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
@@ -27,7 +27,7 @@ def run(browser, origin, touch):
         page.touchscreen.tap(x, y); page.wait_for_timeout(80); page.touchscreen.tap(x, y)
     else:
         page.mouse.dblclick(x, y)
-    page.wait_for_timeout(300)
+    page.wait_for_timeout(350)
     w1 = vbw(page)
     assert abs(w1 - (w0 + 1)) < 0.05, (touch, w0, w1)
     # live marker scaling during a wheel zoom: icon transform counter-scales the viewBox change
@@ -52,6 +52,7 @@ if __name__ == '__main__':
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH', '/usr/bin/chromium'), args=['--no-sandbox'])
         for touch in (False, True):
-            run(b, base, touch)
+            run(b, base, touch, True)
+        run(b, base, False, False)
         b.close()
     server.shutdown(); print('map zoom OK')
