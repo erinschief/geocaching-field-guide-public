@@ -3118,6 +3118,145 @@ EXAMPLE OF A COMPLETE OUTPUT
 
 CACHE DETAILS TO CONVERT (paste below this line)
 `;
+
+/* ---------- on-demand private GitHub save sync ----------
+   Credentials stay ONLY in localStorage under GH_KEY, never inside DB, exports, or pushes.
+   Nothing runs automatically — push and pull happen only when requested by the user. */
+const GH_KEY = KEY + ':gh';
+let GH_BUSY = false;
+function ghConfig() {
+  const def = {repo: '', branch: 'main', path: 'geocache-field-save.json', token: '', lastSha: '', lastSync: ''};
+  try { return Object.assign(def, JSON.parse(localStorage.getItem(GH_KEY) || 'null') || {}); } catch (_) { return def; }
+}
+function ghSaveConfig(cfg) { try { localStorage.setItem(GH_KEY, JSON.stringify(cfg)); return true; } catch (_) { return false; } }
+function ghClearConfig() { try { localStorage.removeItem(GH_KEY); } catch (_) {} }
+function ghValidate(cfg) {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cfg.repo.trim())) return 'Enter a repository as owner/repo (for example, yourname/my-private-saves).';
+  if (!cfg.branch.trim() || /\s/.test(cfg.branch.trim())) return 'Enter a valid branch name (for example, main).';
+  const path = cfg.path.trim().replace(/^\/+/, '');
+  if (!path || path.split('/').some(seg => !seg || seg === '.' || seg === '..')) return 'Enter a valid file path (for example, geocache-field-save.json).';
+  if (!cfg.token.trim()) return 'Enter a fine-grained GitHub Personal Access Token for this repository.';
+  return '';
+}
+function utf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(str), chunks = [];
+  for (let i = 0; i < bytes.length; i += 0x8000) chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)));
+  return btoa(chunks.join(''));
+}
+function base64ToUtf8(b64) {
+  const bin = atob(String(b64).replace(/\s+/g, '')), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+function ghHeaders(token) {
+  return {'Authorization': 'Bearer ' + token.trim(), 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'};
+}
+function ghContentURL(cfg, withRef) {
+  const [owner, repo] = cfg.repo.trim().split('/');
+  const encodedPath = cfg.path.trim().replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+  return `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}${withRef ? '?ref=' + encodeURIComponent(cfg.branch.trim()) : ''}`;
+}
+function ghSetStatus(msg, cls = 'note') {
+  const el = document.getElementById('gh-status');
+  if (el) { el.className = cls; el.textContent = msg; }
+}
+async function ghFetchMeta(cfg) {
+  const res = await fetch(ghContentURL(cfg, true), {headers: ghHeaders(cfg.token)});
+  if (res.status === 404) return {exists: false, sha: ''};
+  if (!res.ok) { const err = await res.json().catch(() => ({})); throw Error(err.message || ('GitHub returned HTTP ' + res.status)); }
+  const data = await res.json();
+  return {exists: true, sha: data.sha || '', content: data.content || '', encoding: data.encoding || '', size: data.size || 0};
+}
+async function ghPull() {
+  if (GH_BUSY) return;
+  const cfg = ghConfig(), bad = ghValidate(cfg);
+  if (bad) { ghSetStatus(bad, 'note warn'); return; }
+  GH_BUSY = true; ghSetStatus('Pulling save from GitHub…');
+  try {
+    const meta = await ghFetchMeta(cfg);
+    if (!meta.exists) { ghSetStatus('No save file found at that path yet. Push once to create it.', 'note warn'); return; }
+    let b64 = meta.content;
+    if (!b64 && meta.sha) {
+      const [owner, repo] = cfg.repo.trim().split('/');
+      const blobRes = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(meta.sha)}`, {headers: ghHeaders(cfg.token)});
+      if (!blobRes.ok) throw Error('Could not download large save blob (HTTP ' + blobRes.status + ')');
+      const blobData = await blobRes.json();
+      b64 = blobData.content || '';
+    }
+    if (!b64) throw Error('Remote file was empty.');
+    const text = base64ToUtf8(b64);
+    const r = await importSave(text, {mode: 'merge', dest: 'file'});
+    if (!r.ok) { ghSetStatus('Pull failed: ' + r.msg, 'note warn'); return; }
+    cfg.lastSha = meta.sha; cfg.lastSync = new Date().toISOString(); ghSaveConfig(cfg);
+    render();
+    const pending = (DB.conflicts || []).filter(c => !c.resolved).length;
+    ghSetStatus(`Pulled (${meta.sha.slice(0, 7)}): ${r.msg}` + (pending ? ` · ${pending} conflict(s) to review below.` : ''), 'note okm');
+  } catch (e) {
+    ghSetStatus('Pull failed: ' + e.message, 'note warn');
+  } finally { GH_BUSY = false; }
+}
+async function ghPush() {
+  if (GH_BUSY) return;
+  const cfg = ghConfig(), bad = ghValidate(cfg);
+  if (bad) { ghSetStatus(bad, 'note warn'); return; }
+  GH_BUSY = true; ghSetStatus('Preparing full save (with images)…');
+  try {
+    const out = await buildSaveFull('all', true);
+    const json = JSON.stringify(out, null, 2);
+    if (cfg.token.trim() && json.includes(cfg.token.trim())) throw Error('Refusing to push: token detected in payload.');
+    const bytes = new TextEncoder().encode(json).length, mb = bytes / (1024 * 1024);
+    if (mb > 95) { ghSetStatus(`Save is ${mb.toFixed(1)} MB, which exceeds GitHub’s 100 MB file limit. Remove unused images or use portable exports.`, 'note warn'); return; }
+    if (mb > 50) toast(`Heads up: save is ${mb.toFixed(1)} MB (GitHub limit is 100 MB).`);
+    ghSetStatus(`Checking remote save (${mb.toFixed(2)} MB)…`);
+    const meta = await ghFetchMeta(cfg);
+    if (meta.exists && (!cfg.lastSha || meta.sha !== cfg.lastSha)) {
+      ghSetStatus(cfg.lastSha
+        ? 'Remote save changed since your last pull/push. Pull from GitHub first to merge changes before pushing.'
+        : 'A save file already exists in this repository. Pull from GitHub first so you do not overwrite it.', 'note warn');
+      return;
+    }
+    ghSetStatus(`Pushing ${mb.toFixed(2)} MB to GitHub…`);
+    const body = {
+      message: 'Update geocache field save (' + new Date().toISOString() + ')',
+      content: utf8ToBase64(json),
+      branch: cfg.branch.trim(),
+      ...(meta.exists && meta.sha ? {sha: meta.sha} : {})
+    };
+    const res = await fetch(ghContentURL(cfg, false), {
+      method: 'PUT',
+      headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw Error(err.message || ('GitHub returned HTTP ' + res.status)); }
+    const data = await res.json();
+    cfg.lastSha = data.content?.sha || ''; cfg.lastSync = new Date().toISOString(); ghSaveConfig(cfg);
+    UI.lastExport = Date.now(); save();
+    render();
+    ghSetStatus(`Pushed ${mb.toFixed(2)} MB (${cfg.lastSha.slice(0, 7)}) at ${new Date(cfg.lastSync).toLocaleTimeString()}.`, 'note okm');
+  } catch (e) {
+    ghSetStatus('Push failed: ' + e.message, 'note warn');
+  } finally { GH_BUSY = false; }
+}
+function ghSyncHTML() {
+  const cfg = ghConfig(), connected = !!(cfg.repo && cfg.token);
+  return `<div class="panel" id="gh-sync"><h3>Private GitHub save sync (on-demand)</h3>
+    <p class="note" style="margin-top:0">Push or pull your full save (including images) from a private GitHub repository whenever you want — nothing syncs automatically. Create a <b>fine-grained Personal Access Token</b> scoped to <b>only</b> your private save repo with <b>Contents: Read and write</b>. Your token stays in this browser only and is never exported or pushed.</p>
+    <div class="grid">
+      <label>Private repository<input type="text" id="gh-repo" value="${esc(cfg.repo)}" placeholder="username/private-geocache-saves" autocomplete="off" spellcheck="false"></label>
+      <label>Branch<input type="text" id="gh-branch" value="${esc(cfg.branch)}" placeholder="main" autocomplete="off" spellcheck="false"></label>
+      <label>Save file path<input type="text" id="gh-path" value="${esc(cfg.path)}" placeholder="geocache-field-save.json" autocomplete="off" spellcheck="false"></label>
+      <label>Fine-grained token<input type="password" id="gh-token" value="${esc(cfg.token)}" placeholder="github_pat_…" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <div class="btns" style="margin-top:8px">
+      <button class="btn" data-act="gh-save">Save connection</button>
+      <button class="btn pri" data-act="gh-pull" ${connected ? '' : 'disabled'}>Pull from GitHub</button>
+      <button class="btn pri" data-act="gh-push" ${connected ? '' : 'disabled'}>Push to GitHub</button>
+      ${connected ? '<button class="btn danger" data-act="gh-disconnect">Disconnect</button>' : ''}
+    </div>
+    <div id="gh-status" class="note" role="status">${cfg.lastSync ? `Last synced ${esc(new Date(cfg.lastSync).toLocaleString())}${cfg.lastSha ? ' · ' + esc(cfg.lastSha.slice(0, 7)) : ''}` : (connected ? 'Connected. Tap Pull or Push when ready.' : 'Not connected.')}</div>
+  </div>`;
+}
+
 function renderData() {
   let hasUndo = false; try { hasUndo = !!localStorage.getItem(UNDO_KEY); } catch (e) {}
   const lastBackup = Math.max(UI.lastExport || 0, UI.lastTextExport || 0);
@@ -3143,7 +3282,7 @@ function renderData() {
     <h3>Smaller portable saves</h3><p class="note">Transfer a small text save for answers, progress and cache details. Transfer its image pack once per device, then again when you add or change photos. Image IDs link the two files. Gzip compression preserves image quality; your existing full JSON backups still work.</p>
     <div class="btns"><button class="btn" data-act="export-text">Download text save</button><button class="btn" data-act="export-media">Download image pack</button><button class="btn" data-act="export-gzip">Download compressed full backup</button></div><div id="portable-status" class="note" role="status"></div>
   </div>
-  ${syncReviewHTML()}<div class="panel"><h3 style="margin-top:0">Import</h3>
+  ${ghSyncHTML()}${syncReviewHTML()}<div class="panel"><h3 style="margin-top:0">Import</h3>
     <div class="seg"><label><input type="radio" name="impmode" value="merge" ${mode === 'merge' ? 'checked' : ''}> Add to existing save</label><label><input type="radio" name="impmode" value="replace" ${mode === 'replace' ? 'checked' : ''}> Replace everything</label></div>
     <label class="slab">Where do imported caches go?<select id="impdest">
       <option value="file" ${dest === 'file' ? 'selected' : ''}>Keep the file’s lists (others stay unlisted)</option>
@@ -3314,6 +3453,16 @@ document.addEventListener('click', async e => {
     dismissButtonConfirmation(); box.value = stagesToText(st, false); toast(st.length + ' stage' + (st.length > 1 ? 's' : '') + ' suggested — check them'); return;
   }
   if (act === 'stages-ok') { C(code).auto_stages = false; save(); rerenderCard(code); return; }
+  if (act === 'gh-save') {
+    const prev = ghConfig();
+    const next = {repo: (g('gh-repo')?.value || '').trim(), branch: (g('gh-branch')?.value || 'main').trim() || 'main', path: (g('gh-path')?.value || 'geocache-field-save.json').trim() || 'geocache-field-save.json', token: (g('gh-token')?.value || '').trim(), lastSha: prev.lastSha, lastSync: prev.lastSync};
+    if (next.repo !== prev.repo || next.branch !== prev.branch || next.path !== prev.path) { next.lastSha = ''; next.lastSync = ''; }
+    const bad = ghValidate(next); if (bad) { ghSetStatus(bad, 'note warn'); return; }
+    ghSaveConfig(next); render(); ghSetStatus('GitHub connection saved to this browser only.', 'note okm'); return;
+  }
+  if (act === 'gh-pull') { ghPull(); return; }
+  if (act === 'gh-push') { ghPush(); return; }
+  if (act === 'gh-disconnect') { ghClearConfig(); render(); ghSetStatus('Disconnected and removed token from this browser.'); return; }
   if (act === 'copy-prompt') { await copyText(AI_PROMPT); return; }
   if (act === 'edit-stage-text') { const k = code + '|' + el.dataset.sid; EDITMD[k] = !EDITMD[k]; const open = [...document.querySelectorAll(`#card-${code} details.stage`)].map(d => d.open); rerenderCard(code); document.querySelectorAll(`#card-${code} details.stage`).forEach((d, i) => { d.open = open[i] || d.open; }); if (EDITMD[k]) { const t = document.querySelector(`#card-${code} .mdta[data-mdf^="${code}|${el.dataset.sid}|desc"]`); if (t) t.focus(); } return; }
   if (act === 'addtolist') { addToListModal(code); return; }
