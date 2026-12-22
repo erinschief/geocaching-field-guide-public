@@ -3275,24 +3275,46 @@ async function ghPush() {
 }
 function ghSyncHTML() {
   const cfg = ghConfig(), connected = !!(cfg.repo && cfg.token);
-  return `<div class="panel" id="gh-sync"><h3>Private GitHub save sync (on-demand)</h3>
-    <p class="note" style="margin-top:0">Push or pull your full save (including images) from a private GitHub repository whenever you want — nothing syncs automatically. Create a <b>fine-grained Personal Access Token</b> scoped to <b>only</b> your private save repo with <b>Contents: Read and write</b>. Your token stays in this browser only and is never exported or pushed.</p>
-    <div class="grid">
-      <label>Private repository<input type="text" id="gh-repo" value="${esc(cfg.repo)}" placeholder="username/private-geocache-saves" autocomplete="off" spellcheck="false"></label>
+  const statusText = cfg.lastSync
+    ? `Latest update: ${esc(new Date(cfg.lastSync).toLocaleString())}${cfg.lastSha ? ' · ' + esc(cfg.lastSha.slice(0, 7)) : ''}`
+    : (connected ? 'Connected — tap Pull or Push when ready.' : 'Not connected.');
+  const setupHelp = `<details style="margin-top:10px"><summary>How to set up private GitHub sync</summary>
+    <ol class="note" style="padding-left:18px;line-height:1.5">
+      <li>Create or pick a private GitHub repo (<a href="https://github.com/new" target="_blank" rel="noopener">new repo ↗</a>) — for example, <code>erinschief/geocaching-field-guide-private</code>.</li>
+      <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub → New fine-grained personal access token ↗</a> (or <b>Settings → Developer settings → Personal access tokens → Fine-grained tokens</b>).</li>
+      <li>Under <b>Repository access</b>, pick <b>Only select repositories</b> and choose your private save repo (e.g. <code>erinschief/geocaching-field-guide-private</code>).</li>
+      <li>Under <b>Repository permissions → Contents</b>, set <b>Read and write</b>. Leave all other permissions as <b>No access</b>.</li>
+      <li>Generate and copy the token, paste it below along with your repo, branch (<code>main</code>), and file path (<code>geocache-field-save.json</code>), then tap <b>Save connection</b>.</li>
+      <li>Tap <b>Push to GitHub</b> on your primary device to create the save file, then enter the same settings and tap <b>Pull from GitHub</b> on your other devices.</li>
+    </ol>
+    <p class="note">Nothing syncs automatically — Pull and Push run only when you tap them. Your token stays only in this browser’s local storage and is never exported or pushed. If the remote file changed since your last sync, Push refuses to overwrite and asks you to Pull first.</p>
+  </details>`;
+  const form = `<div class="grid" style="margin-top:8px">
+      <label>Private repository<input type="text" id="gh-repo" value="${esc(cfg.repo)}" placeholder="username/geocaching-field-guide-private" autocomplete="off" spellcheck="false"></label>
       <label>Branch<input type="text" id="gh-branch" value="${esc(cfg.branch)}" placeholder="main" autocomplete="off" spellcheck="false"></label>
       <label>Save file path<input type="text" id="gh-path" value="${esc(cfg.path)}" placeholder="geocache-field-save.json" autocomplete="off" spellcheck="false"></label>
       <label>Fine-grained token<input type="password" id="gh-token" value="${esc(cfg.token)}" placeholder="github_pat_…" autocomplete="off" spellcheck="false"></label>
     </div>
     <div class="btns" style="margin-top:8px">
       <button class="btn" data-act="gh-save">Save connection</button>
-      <button class="btn pri" data-act="gh-pull" ${connected ? '' : 'disabled'}>Pull from GitHub</button>
-      <button class="btn pri" data-act="gh-push" ${connected ? '' : 'disabled'}>Push to GitHub</button>
       ${connected ? '<button class="btn danger" data-act="gh-disconnect">Disconnect</button>' : ''}
-    </div>
-    <div id="gh-status" class="note" role="status">${cfg.lastSync ? `Last synced ${esc(new Date(cfg.lastSync).toLocaleString())}${cfg.lastSha ? ' · ' + esc(cfg.lastSha.slice(0, 7)) : ''}` : (connected ? 'Connected. Tap Pull or Push when ready.' : 'Not connected.')}</div>
+    </div>${setupHelp}`;
+  if (connected) {
+    return `<div class="panel" id="gh-sync">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><h3 style="margin:0">Sync connected</h3><span class="note" style="margin:0">${esc(cfg.repo)}</span></div>
+      <div class="btns" style="margin-top:8px">
+        <button class="btn pri" data-act="gh-pull">Pull from GitHub</button>
+        <button class="btn pri" data-act="gh-push">Push to GitHub</button>
+      </div>
+      <div id="gh-status" class="note" role="status">${statusText}</div>
+      <details id="gh-settings" style="margin-top:6px"><summary>Connection settings &amp; setup instructions</summary>${form}</details>
+    </div>`;
+  }
+  return `<div class="panel" id="gh-sync"><h3 style="margin-top:0">Private GitHub save sync (on-demand)</h3>
+    <details id="gh-settings" open><summary>Connection settings &amp; setup instructions</summary>${form}</details>
+    <div id="gh-status" class="note" role="status">${statusText}</div>
   </div>`;
 }
-
 function renderData() {
   let hasUndo = false; try { hasUndo = !!localStorage.getItem(UNDO_KEY); } catch (e) {}
   const lastBackup = Math.max(UI.lastExport || 0, UI.lastTextExport || 0);
