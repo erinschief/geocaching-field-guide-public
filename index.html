@@ -921,6 +921,7 @@ const MODEL_PROCESSING_GUIDE = {
     "Put each variable input on the stage where the observation is made. Earlier-stage variables are automatically available to later formulas; do not duplicate every input on the final stage.",
     "Associate waypoints with stable stage ids using waypoint.stage. Keep notes and unknown waypoint fields even if coordinates are unavailable; preserve raw observations, ops/transformations, offset bases, checker results and stage progress.",
     "Put final-container or hide information in finalDetails and attach checker links to the applicable stage.",
+    "For Adventure Lab bonus/final caches that collect letter values from the Adventure Lab journal to compute final coordinates, use a SINGLE stage (with no_location: true) containing one input per letter, the final N/W formula, finalDetails, and checker links\u2014do not add a redundant empty second stage.",
     "Keep premium notes in personal_note and retain unknown fields rather than discarding them.",
     "Return valid geocache-field-save version 3 JSON and retain schema and model_processing_guide."
   ],
@@ -1009,13 +1010,30 @@ function qList(code) {
   if (stageQs.length) return stageQs;
   return (c.questions || []).filter(q => isFinalQuestion(c, q));
 }
+function consolidateRedundantFinalStage(c) {
+  if (!c || !Array.isArray(c.stages) || c.stages.length !== 2) return false;
+  const [s1, s2] = c.stages;
+  if (!(s1.inputs || []).length) return false;
+  if ((s2.inputs || []).length || (s2.questions || []).length || (s2.choices || []).length || s2.coords || s2.manual_coords || s2.offset) return false;
+  const sameFormula = (s1.N || s1.S) && s1.N === s2.N && s1.S === s2.S && s1.W === s2.W && s1.E === s2.E;
+  if (!sameFormula) return false;
+  if (s2.finalDetails) s1.finalDetails = [s1.finalDetails, s2.finalDetails].filter(Boolean).join('\n\n');
+  if (s2.desc && s2.desc !== s1.desc) s1.desc = [s1.desc, s2.desc].filter(Boolean).join('\n\n');
+  if (s2.note && s2.note !== s1.note) s1.note = [s1.note, s2.note].filter(Boolean).join(' · ');
+  const seen = new Set((s1.checker || []).map(x => x.url));
+  s1.checker = (s1.checker || []).concat((s2.checker || []).filter(x => x?.url && !seen.has(x.url) && seen.add(x.url)));
+  if (!s1.coords) s1.no_location = true;
+  c.stages = [s1];
+  return true;
+}
 function migrateCacheQuestions(c, p) {
   if (!c || isMetroTour(c.code)) return null;
   const legacyOwnerStages = (c.stages || []).filter(s => isOwnerAnswerStage(c, s) && (s.inputs || []).length > 0);
   const topAll = Array.isArray(c.questions) ? c.questions : [];
+  const collapsed = consolidateRedundantFinalStage(c);
   if (!topAll.length && !legacyOwnerStages.length) {
     if (!c.stage_questions_version) c.stage_questions_version = 1;
-    return null;
+    return collapsed ? {code: c.code, movedQuestions: 0, convertedOwner: 0, preservedAnswers: 0} : null;
   }
   const preSnap = structuredClone(c);
   const preProg = p ? structuredClone(p) : null;
@@ -3185,6 +3203,7 @@ Every progressive step is a stage. A stage may have an optional location, coordi
 - Question stage (EarthCache / Virtual / owner verification): {"id": "s1", "title": "Stop 1: Cliff", "coords": "N ... W ...", "questions": [...]}
 - Stage with NO location (answered anywhere, or summary questions): set "no_location": true and omit coords/N/W.
 - Any stage may also have "desc": Markdown text for that stage (links as [text](https://url)), "finalDetails" for final-container/hide details revealed after solving, and "checker": [{"label":"Certitude","url":"..."}].
+- Adventure Lab bonus / final cache: use ONE single stage (with "no_location": true) containing an input for each letter, the final N/W formula, "finalDetails", and any "checker" links — do not add a redundant empty second stage.
 - Location given outright: {"id": "s3", "title": "Stage 3", "coords": "N 38° 52.100 W 077° 01.200"}
 - NEVER duplicate an item between stage.inputs and stage.questions, and NEVER put stage questions in top-level questions:
   * Values that feed a coordinate formula or puzzle step -> stage.inputs ONLY.

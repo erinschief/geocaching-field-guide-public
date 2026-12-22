@@ -48,6 +48,7 @@ MODEL_PROCESSING_GUIDE = {
         "Put each variable input on the stage where the observation is made. Earlier-stage variables are automatically available to later formulas; do not duplicate every input on the final stage.",
         "Associate waypoints with stable stage ids using waypoint.stage. Keep notes and unknown waypoint fields even if coordinates are unavailable; preserve raw observations, ops/transformations, offset bases, checker results and stage progress.",
         "Put final-container or hide information in finalDetails and attach checker links to the applicable stage.",
+        "For Adventure Lab bonus/final caches that collect letter values from the Adventure Lab journal to compute final coordinates, use a SINGLE stage (with no_location: true) containing one input per letter, the final N/W formula, finalDetails, and checker links\u2014do not add a redundant empty second stage.",
         "Keep premium notes in personal_note and retain unknown fields rather than discarding them.",
         "Return valid geocache-field-save version 3 JSON and retain schema and model_processing_guide."
     ],
