@@ -72,6 +72,20 @@ def main(browser, origin):
     assert page.evaluate("C('GCONE').images.length") == 3
     btn.click(); page.wait_for_timeout(200)
     assert page.evaluate("C('GCONE').images.length") == 2 and counter(page) == '2/2'
+    # rotate an embedded/remote URL image (no local blob in IndexedDB): saves im.rotation on top of it
+    page.evaluate("""()=>{
+      const c=C('GCONE');
+      c.images.push({id:'uremote', name:'Embedded', caption:'', kind:'', qid:'', url:'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22200%22 height=%22100%22><rect width=%22200%22 height=%22100%22 fill=%22%230e8a4e%22/></svg>'});
+      save();
+    }""")
+    page.evaluate("openViewer('GCONE', C('GCONE').images.length - 1)"); page.wait_for_function("VW.nw>0")
+    page.locator('[data-act="vrot"]').click(); page.wait_for_function("!VW.busy"); page.wait_for_timeout(100)
+    assert page.evaluate("C('GCONE').images.at(-1).rotation") == 90
+    assert 'rotate(90deg)' in page.evaluate("document.getElementById('vwimg').style.transform")
+    page.locator('[data-act="vclose"]').click(); page.wait_for_timeout(150)
+    page.reload(); page.evaluate("UI.tab='field'; UI.fieldCache='GCONE'; render();")
+    assert page.evaluate("C('GCONE').images.at(-1).rotation") == 90
+    assert 'rotate(90deg)' in page.evaluate('document.querySelector(\'img[data-imgid="uremote"]\').getAttribute("style") || ""')
     assert not errors, errors
     ctx.close()
 
