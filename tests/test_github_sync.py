@@ -110,11 +110,16 @@ def main(browser, origin):
     page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('Pushed')")
     assert sum(1 for m, _, _ in requests if m == 'PUT') == puts_before + 1
 
-    # 6. Disconnect erases credentials
+    # 5b. Connected UI collapses settings and shows Sync connected + latest update
+    assert 'sync connected' in page.locator('#gh-sync').inner_text().lower()
+    assert page.locator('#gh-sync a[href="https://github.com/settings/personal-access-tokens/new"]').count() == 1
+    assert page.evaluate("!document.getElementById('gh-settings').open")
+    # 6. Disconnect inside settings erases credentials
+    page.locator('#gh-settings > summary').click()
     page.locator('[data-act="gh-disconnect"]').click()
     page.wait_for_timeout(100)
     assert page.evaluate("localStorage.getItem('gfs2:gh')") is None
-    assert page.locator('[data-act="gh-push"]').is_disabled()
+    assert page.locator('[data-act="gh-push"]').count() == 0
 
     assert not errors, errors
     ctx.close()
