@@ -41,7 +41,7 @@ h1{font-size:18px;margin:4px 0 8px}
 svg#map{width:100%;height:auto;aspect-ratio:1;display:block;border-radius:10px;background:var(--bg);border:1px solid var(--line);touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 svg#map.panning{cursor:grabbing}
 .mapwrap{position:relative;overflow:hidden;border-radius:10px}.mapfit{position:absolute;right:0;bottom:0;display:grid;place-items:center;width:36px;height:36px;padding:8px;border:0;background:transparent;color:var(--muted);filter:drop-shadow(0 1px 1px var(--card));cursor:pointer}
-#map [role="button"]:focus-visible{outline:none;filter:drop-shadow(0 0 3px var(--accent))}
+#map [role="button"]:focus-visible{outline:none;filter:drop-shadow(0 0 3px var(--accent))}@media (pointer:fine){#map .mk-hit{pointer-events:none}}
 .mapselection{display:grid;gap:8px;padding:10px 0 4px}.mapselection .cachetitle{color:var(--text);overflow-wrap:anywhere}.mapselection .btns>*{flex:1 1 140px;text-align:center}.mapselection .viewcache{width:100%;text-align:center}
 .maplistpicker{width:100%;padding:8px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--text);font:inherit}.maplistpicker[hidden]{display:none}
 .rowprogress{display:block;margin-top:3px}.nearbybar{position:relative;min-height:30px;padding-right:36px;margin:0;color:var(--muted);font-size:12px}.nearbybar+h3{margin-top:4px}.nearbyrefresh{position:absolute;right:0;top:0;border:0;background:none;color:var(--muted);width:30px;height:30px;display:grid;place-items:center;padding:4px;cursor:pointer;line-height:1}.nearbyrefresh svg{display:block;overflow:visible}
@@ -2446,7 +2446,7 @@ function mapSVG() {
       ? `<path d="M${x} ${y-r*1.2} L${x+r*1.2} ${y} L${x} ${y+r*1.2} L${x-r*1.2} ${y} Z" fill="${fill}" stroke="${col}" stroke-width="${2.4*k}" stroke-linejoin="round"/>`
       : `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${col}" stroke-width="${2.4*k}"/>`;
     const label = `${c.name} · ${c.code}${prog(c.code).logged ? ' · Complete' : inProgress ? ' · In progress' : ''}${memberships.length ? ' · '+memberships.map(listTitle).join(', ') : ''}`;
-    s += `<g class="mk" data-act="mapmark" data-code="${c.code}" data-x="${x}" data-y="${y}" role="button" tabindex="0" aria-label="${esc(label)}" aria-pressed="${PLANFOCUS === c.code}" style="cursor:pointer"><title>${esc(label)}</title><circle cx="${x}" cy="${y}" r="${17*k}" fill="transparent"/>`;
+    s += `<g class="mk" data-act="mapmark" data-code="${c.code}" data-x="${x}" data-y="${y}" role="button" tabindex="0" aria-label="${esc(label)}" aria-pressed="${PLANFOCUS === c.code}" style="cursor:pointer"><title>${esc(label)}</title><circle class="mk-hit" cx="${x}" cy="${y}" r="${12*k}" fill="transparent"/>`;
     s += shape(t || prog(c.code).logged ? col : 'var(--card)');
     if (!t && inProgress) {
       const clip = 'map-half-' + markerIndex;
@@ -2454,7 +2454,7 @@ function mapSVG() {
     }
     if (t) s += `<text x="${x}" y="${y+3.6*k}" text-anchor="middle" font-size="${10.5*k}" font-weight="700" fill="#fff">${idx+1}</text>`;
     else if (memberships.length) s += `<text data-list-icon="${esc(memberships[0].id)}" x="${x}" y="${y+3*k}" text-anchor="middle" font-size="${9*k}" aria-hidden="true">${esc(memberships[0].emoji || '🗺️')}</text>`;
-    if (PLANFOCUS === c.code) s += `<circle cx="${x}" cy="${y}" r="${14*k}" fill="none" stroke="var(--accent)" stroke-width="${2.6*k}"/>`;
+    if (PLANFOCUS === c.code) s += `<circle cx="${x}" cy="${y}" r="${14*k}" fill="none" stroke="var(--accent)" stroke-width="${2.6*k}" pointer-events="none"/>`;
     if (prog(c.code).logged) s += `<g data-map-complete="true" aria-hidden="true"><circle cx="${x+7*k}" cy="${y+7*k}" r="${5.5*k}" fill="var(--ok)"/><path d="M${x+4.5*k} ${y+7*k} l${1.7*k} ${1.8*k} l${3.4*k} ${-3.8*k}" fill="none" stroke="#fff" stroke-width="${1.5*k}" stroke-linecap="round" stroke-linejoin="round"/></g>`;
     s += `</g>`;
   });

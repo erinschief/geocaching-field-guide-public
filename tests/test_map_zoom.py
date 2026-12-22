@@ -54,7 +54,28 @@ def run(browser, origin, touch, reduced=True):
     assert abs(loc_check['ratio'] - (9 / 5.5)) < 0.05 and loc_check['hasMk'], loc_check
     if not touch:
         assert loc_check['markPx'] < 22, f'Desktop icon too large: {loc_check}'
-    page.wait_for_timeout(400)
+    page.wait_for_timeout(250)
+    page.evaluate('PLANZOOM=0; PLANPAN={x:0,y:0}; renderPlan();')
+    # Hit-target check: mobile uses tighter 12*k hit circle; desktop disables .mk-hit so only the icon shape itself is clickable
+    hit_info = page.evaluate("""()=>{
+      const hit=document.querySelector('#map [data-code="GCONE"] .mk-hit');
+      const shape=document.querySelector('#map [data-code="GCONE"] circle:not(.mk-hit)');
+      return {hitPe: getComputedStyle(hit).pointerEvents, hitR: +hit.getAttribute('r'), shapeR: +shape.getAttribute('r')};
+    }""")
+    assert abs(hit_info['hitR'] / hit_info['shapeR'] - 1.5) < 0.05, hit_info
+    if not touch:
+        assert hit_info['hitPe'] == 'none', hit_info
+        # Clicking 12px away from center (outside the 8px circle shape) should NOT select GCONE on desktop
+        hit_test = page.evaluate("""()=>{
+          const el=document.querySelector('#map [data-code="GCONE"] circle:not(.mk-hit)');
+          el.scrollIntoView({block:'center'});
+          const r=el.getBoundingClientRect(), cx=r.left+r.width/2, cy=r.top+r.height/2;
+          return {
+            inside: !!document.elementFromPoint(cx, cy)?.closest('[data-code="GCONE"]'),
+            outside: !!document.elementFromPoint(cx + r.width/2 + 4, cy)?.closest('[data-code="GCONE"]')
+          };
+        }""")
+        assert hit_test['inside'] and not hit_test['outside'], hit_test
     assert not errors, errors
     ctx.close()
 
