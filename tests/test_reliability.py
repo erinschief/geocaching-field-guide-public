@@ -147,7 +147,7 @@ def check_review_regressions(page):
             questions:[{id:'q1', prompt:'Full prompt updated'}]
         }), {mode:'merge', dest:'file'});
         const s1 = C('GCAUDIT').stages.find(s => s.id === 's1');
-        const q1 = C('GCAUDIT').questions.find(q => q.id === 'q1');
+        const q1 = findQuestion('GCAUDIT', 'q1')?.q;
         return res.ok && s1.title === 'First renamed' && s1.note === 'Keep stage note' &&
             s1.desc === 'Original first description' && s1.finalDetails === 'Behind stone wall' &&
             s1.inputs.length === 1 && q1.title === 'Short title' && q1.location === 'By gate';
@@ -286,7 +286,7 @@ def check_review_regressions(page):
         PR('GCSOUTH').st = {s1:{in:{}, done:false}};
         UI.tab = 'field'; UI.fieldCache = 'GCSOUTH'; render();
         const southLabel = document.querySelector('#seq-GCSOUTH-s1 .lab')?.textContent;
-        const ta = document.querySelector('.owner-verification textarea');
+        const ta = document.querySelector('#card-GCSOUTH .stageqs textarea');
         const h0 = ta.offsetHeight;
         ta.value = 'Line 1\\nLine 2\\nLine 3\\nLine 4\\nLine 5\\nLine 6';
         ta.dispatchEvent(new Event('input', {bubbles:true}));

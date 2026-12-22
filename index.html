@@ -78,7 +78,7 @@ h3{font-size:14px;margin:10px 0 2px;color:var(--muted);text-transform:uppercase;
 details{margin:8px 0}
 summary{cursor:pointer;font-weight:600;font-size:14px;padding:4px 0}
 .desc{white-space:pre-wrap;font-size:14px;max-height:min(38vh,260px);overflow-y:auto;overflow-wrap:anywhere;padding:8px 10px;margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--bg);-webkit-overflow-scrolling:touch}
-.task{margin:12px 0}
+.stageqs{margin-top:8px}.task{margin:12px 0}
 .task .q{display:flex;gap:8px;font-size:15px;font-weight:600;margin-bottom:5px}
 .task .q span.n{flex:0 0 22px;color:var(--accent)}
 .task .qanswer{margin-left:30px}
@@ -440,10 +440,10 @@ const hash = s => { let h = 5381; for (const ch of String(s)) h = ((h << 5) + h 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 
 /* ---------- storage ---------- */
-const freshDB = () => ({v: 2, caches: {}, trips: [], prog: {}, ui: {tab: 'field', scope: {k: 'unstarted'}, planScope: {k: 'all'}, fieldCache: null, planTrip: null, importDest: 'file', importMode: 'merge', lastExport: 0, decl: -10.1, north: 'true', mapProvider: 'simple', cartoKey: ''}});
+const freshDB = () => ({v: 3, caches: {}, trips: [], prog: {}, ui: {tab: 'field', scope: {k: 'unstarted'}, planScope: {k: 'all'}, fieldCache: null, planTrip: null, importDest: 'file', importMode: 'merge', lastExport: 0, decl: -10.1, north: 'true', mapProvider: 'simple', cartoKey: ''}});
 let DB = (() => {
   try { const r = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (r && r.v === 2) { const f = freshDB(); return Object.assign(f, r, {ui: Object.assign(f.ui, r.ui || {})}); } } catch (e) {}
+    if (r && (r.v === 2 || r.v === 3)) { const f = freshDB(); return Object.assign(f, r, {v: 3, ui: Object.assign(f.ui, r.ui || {})}); } } catch (e) {}
   return freshDB();
 })();
 let STORAGE_ERROR = '', saveTimer = null;
@@ -484,7 +484,7 @@ async function loadFromIndexedDB() {
     if (!globalThis.indexedDB) return;
     try { navigator.storage?.persist?.(); } catch (e) {}
     const raw = await dbRead(), r = raw && JSON.parse(raw);
-    if (r && r.v === 2 && (r._t || 0) > (DB._t || 0)) { const f = freshDB(); for (const k of Object.keys(UI)) delete UI[k]; DB = Object.assign(f, r); Object.assign(UI, freshDB().ui, r.ui || {}); DB.ui = UI; render(); }
+    if (r && (r.v === 2 || r.v === 3) && (r._t || 0) > (DB._t || 0)) { const f = freshDB(); for (const k of Object.keys(UI)) delete UI[k]; DB = Object.assign(f, r, {v: 3}); Object.assign(UI, freshDB().ui, r.ui || {}); DB.ui = UI; migrateAllCaches(); render(); }
     else if (!r || (r._t || 0) < (DB._t || 0) || (!r._t && Object.keys(DB.caches).length)) { if (Object.keys(DB.caches).length) dbMirror(JSON.stringify(DB)); }
   } catch (e) {}
 }
@@ -679,16 +679,18 @@ function normStages(arr) {
     return {...s,
     id, title: String(s.title || 'Stage ' + (i + 1)), note: String(s.note || ''), desc: String(s.desc || ''),
     inputs: (Array.isArray(s.inputs) ? s.inputs : []).map(d => ({...d, id: String(d.id || d.L || d.letters || ''), l: String(d.l || d.label || ''), L: String(d.L || d.letters || '').toUpperCase(), date: !!d.date, num: !!d.num, kind: String(d.kind || (d.text ? 'text' : '')), ph: String(d.ph || '')})).map(withOps),
+    questions: normQuestions(s.questions), no_location: !!s.no_location,
     choices: (Array.isArray(s.choices) ? s.choices : []).map((d, j) => ({id: String(d.id || 'c' + (j + 1)), label: String(d.label || d.answer || 'Option ' + (j + 1)), coords: String(d.coords || ''), note: String(d.note || '')})).filter(d => d.coords),
     N: String(s.N || ''), S: String(s.S || ''), W: String(s.W || ''), E: String(s.E || ''), coords: String(s.coords || ''),
     finalDetails: String(s.finalDetails || s.final_details || s.hide || s.hide_details || ''),
     checker: (Array.isArray(s.checker) ? s.checker : s.checker ? [s.checker] : []).map(x => typeof x === 'string' ? {label: /certitude/i.test(x) ? 'Certitude' : 'Coordinate checker', url: x} : ({label: String(x.label || 'Coordinate checker'), url: String(x.url || '')})).filter(x => x.url)}; });
 }
-const KNOWN = new Set(['code', 'gc', 'gc_code', 'name', 'title', 'type', 'cache_type', 'url', 'link', 'owner', 'coords', 'coords_text', 'coordinates', 'lat', 'lon', 'd', 't', 'difficulty', 'terrain', 'size', 'description', 'logging', 'logging_section', 'logging_requirements', 'photo', 'photo_required', 'photo_note', 'policy', 'policy_notes', 'questions', 'tasks', 'stages', 'checker', 'waypoints', 'images', 'hint', 'links', 'personal_note', 'personal_notes', 'auto_stages', 'extra', 'imported', 'source_record', 'stage_layout_version','owner_answers_required']);
+const KNOWN = new Set(['code', 'gc', 'gc_code', 'name', 'title', 'type', 'cache_type', 'url', 'link', 'owner', 'coords', 'coords_text', 'coordinates', 'lat', 'lon', 'd', 't', 'difficulty', 'terrain', 'size', 'description', 'logging', 'logging_section', 'logging_requirements', 'photo', 'photo_required', 'photo_note', 'policy', 'policy_notes', 'questions', 'tasks', 'stages', 'checker', 'waypoints', 'images', 'hint', 'links', 'personal_note', 'personal_notes', 'auto_stages', 'extra', 'imported', 'source_record', 'stage_layout_version','owner_answers_required','stage_questions_version']);
 let IMG_SINK = [];     // data-URL images found while importing; stored in IndexedDB after a successful import
 function checkerBadgeImage(im){let u=String(im?.url||'');const tail=u.split('/').pop();try{if(/^[0-9a-f]+$/i.test(tail)&&tail.length%2===0)u+=' '+tail.match(/../g).map(x=>String.fromCharCode(parseInt(x,16))).join('');}catch(_){}return /certitudes?\.(org|com)\/logo|certitude.*(?:badge|logo)/i.test(u);}
 function currentStageTitle(s){return String(s.title||'').split(/\s*(?:→|->)\s*/)[0];}
-function stageLocationHTML(code,i){const c=C(code),s=c.stages[i],loc=stageLoc(code,i);return `<div class="nu"><div><small>${loc?esc(dmText(loc.lat,loc.lon))+(loc.src?.includes('original not saved')?' · stored cache position; original not saved':''):'Location not confirmed'+(i===0 && c.extra?.coords_corrected?' — saved coordinates are corrected/solved; enter original coordinates below.':'')}</small></div>${loc?navBtns(loc.lat,loc.lon,currentStageTitle(s)):''}</div>`;}
+function stageExpectsLocation(c,i){const s=(c?.stages||[])[i];if(!s||s.no_location)return false;if(s.coords||s.N||s.S||s.offset||s.manual_coords||(s.choices||[]).length)return true;if((c.waypoints||[]).some(w=>wpStage(c,w)===i))return true;if(i===0)return c.lat!=null&&c.lon!=null||!!c.extra?.coords_corrected;const prev=c.stages[i-1];return !!(prev&&(prev.N||prev.S||prev.offset||prev.manual_coords||(prev.choices||[]).length));}
+function stageLocationHTML(code,i){const c=C(code),s=c.stages[i],loc=stageLoc(code,i);if(!loc&&!stageExpectsLocation(c,i))return '';return `<div class="nu"><div><small>${loc?esc(dmText(loc.lat,loc.lon))+(loc.src?.includes('original not saved')?' · stored cache position; original not saved':''):'Location not confirmed'+(i===0 && c.extra?.coords_corrected?' — saved coordinates are corrected/solved; enter original coordinates below.':'')}</small></div>${loc?navBtns(loc.lat,loc.lon,currentStageTitle(s)):''}</div>`;}
 function normImages(arr) {
   if (!Array.isArray(arr)) return [];
   return arr.filter(x=>!checkerBadgeImage(typeof x==='string'?{url:x}:x)).map((x, i) => {
@@ -768,6 +770,7 @@ function normalizeRecord(x, keyHint) {
   if(x.original_coords)rec.original_coords=String(x.original_coords);
   if(x.corrected_coords)rec.corrected_coords=String(x.corrected_coords);
   if(x.stage_layout_version!=null)rec.stage_layout_version=x.stage_layout_version;
+  if(x.stage_questions_version!=null)rec.stage_questions_version=x.stage_questions_version;
   rec.source_record = structuredClone(x.source_record || x); delete rec.source_record.source_record; (rec.source_record.images || []).forEach(im => { if (im && typeof im === 'object') delete im.data; });
   return rec;
 }
@@ -802,7 +805,21 @@ function mergeRecord(old, inc) {
     return merged;
   };
   if ((old.images || []).length || (inc.images || []).length) { const m = new Map(); (old.images || []).concat(inc.images || []).forEach(im => m.set(im.id, mergeItem(m.get(im.id), im))); out.images = [...m.values()]; }
-  Object.keys(inc).forEach(k => { const v = inc[k]; if (k === 'imported' || k === 'extra' || k === 'images' || v == null || v === '' || (Array.isArray(v) && !v.length)) return; if (k === 'photo' && (v.status === 'none' || v.status === 'unknown') && !(v.evidence || []).length) return; if (k === 'waypoints' && Array.isArray(v) && Array.isArray(old[k])) { out[k]=mergeWaypoints(old[k],v); return; } if (Array.isArray(v) && Array.isArray(old[k]) && ['questions','stages','links','policy','checker'].includes(k)) { const id = x => x?.id || x?.url || JSON.stringify(x); const m = new Map(old[k].map(x => [id(x), x])); v.forEach(x => m.set(id(x), typeof x === 'object' && x ? mergeItem(m.get(id(x)), x) : x)); out[k] = [...m.values()]; } else out[k] = v; });
+  const mergeList = (prevList, nextList) => { const id = x => x?.id || x?.url || JSON.stringify(x); const m = new Map((prevList || []).map(x => [id(x), x])); (nextList || []).forEach(x => m.set(id(x), typeof x === 'object' && x ? mergeItem(m.get(id(x)), x) : x)); return [...m.values()]; };
+  Object.keys(inc).forEach(k => { const v = inc[k]; if (k === 'imported' || k === 'extra' || k === 'images' || v == null || v === '' || (Array.isArray(v) && !v.length)) return; if (k === 'photo' && (v.status === 'none' || v.status === 'unknown') && !(v.evidence || []).length) return; if (k === 'waypoints' && Array.isArray(v) && Array.isArray(old[k])) { out[k]=mergeWaypoints(old[k],v); return; } if (k === 'stages' && Array.isArray(v) && Array.isArray(old[k])) { const id = x => x?.id || JSON.stringify(x); const m = new Map(old[k].map(x => [id(x), x])); v.forEach(x => { const prev = m.get(id(x)); const merged = mergeItem(prev, x); if (prev && Array.isArray(prev.questions) && Array.isArray(x.questions) && x.questions.length) merged.questions = mergeList(prev.questions, x.questions); m.set(id(x), merged); }); out[k] = [...m.values()]; return; } if (Array.isArray(v) && Array.isArray(old[k]) && ['questions','links','policy','checker'].includes(k)) { out[k] = mergeList(old[k], v); } else out[k] = v; });
+  // If an older partial import provides top-level questions whose IDs already live inside stages, merge them in place.
+  if (Array.isArray(out.questions) && out.questions.length && Array.isArray(out.stages) && out.stages.some(st => (st.questions || []).length)) {
+    const rest = [];
+    for (const q of out.questions) {
+      let hit = false;
+      for (const st of out.stages) {
+        const idx = (st.questions || []).findIndex(sq => sq.id === q.id);
+        if (idx >= 0) { st.questions[idx] = mergeItem(st.questions[idx], q); hit = true; break; }
+      }
+      if (!hit) rest.push(q);
+    }
+    out.questions = rest;
+  }
   return out;
 }
 function remapAnswers(code, oldQs, newQs) {
@@ -821,7 +838,7 @@ async function importSave(text, o) {
   if(Array.isArray(d?.conflicts) && d.conflicts.some(c=>!Array.isArray(c.path)||!c.path.length||c.path.some(k=>typeof k!=='string'||['__proto__','constructor','prototype'].includes(k))))return {ok:false,msg:'Invalid recovery conflict path; nothing changed.'};
   if (d?.format === 'geocache-field-images') return importImagePack(d);
   if (d?.format && d.format !== 'geocache-field-save') return {ok: false, msg: 'This is a different save format; nothing changed.'};
-  if (d?.version && d.version > 2) return {ok: false, msg: 'This save uses a newer version. Update the site before importing; nothing changed.'};
+  if (d?.version && d.version > 3) return {ok: false, msg: 'This save uses a newer version. Update the site before importing; nothing changed.'};
   let recs = [], keyed = [];
   if (Array.isArray(d)) recs = d.map(r => [r, '']);
   else if (d && d.cache) recs = [[d.cache, '']];
@@ -843,7 +860,7 @@ async function importSave(text, o) {
       if (layoutUpgraded) upgradedFrom.set(n.code, preUpgradeStages);
       const old = C(n.code);
       if (!(old && (old.stages || []).length)) autoStages(n);
-      if (old) { archiveCache(old, n); const m = mergeRecord(old, n); remapStageInputs(n.code,old.stages,m.stages); if (n.questions.length) remapAnswers(n.code, old.questions || [], m.questions); DB.caches[n.code] = m; updated.push(n.code); }
+      if (old) { archiveCache(old, n); const m = mergeRecord(old, n); remapStageInputs(n.code,old.stages,m.stages); if (n.questions.length || (n.stages||[]).some(s=>(s.questions||[]).length)) remapAnswers(n.code, allStageQuestionsOf(old).map(x=>x.q).concat(old.questions || []), allStageQuestionsOf(m).map(x=>x.q).concat(m.questions || [])); DB.caches[n.code] = m; updated.push(n.code); }
       else { n.name = n.name || n.code; n.type = n.type || 'Other'; n.url = n.url || (/^GC[0-9A-Z]+$/.test(n.code) ? 'https://coord.info/' + n.code : ''); DB.caches[n.code] = n; added.push(n.code); }
       touched.push(n.code);
     });
@@ -879,6 +896,7 @@ async function importSave(text, o) {
         if (upgradedFrom.has(c)) remapStageInputs(c, upgradedFrom.get(c), DB.caches[c].stages);
       } else mergeProg(c, p);
     });
+    touched.forEach(code => { const c = C(code); if (c) migrateCacheQuestions(c, DB.prog[code]); });
     touched.forEach(recognizeFinal);
   } catch (e) { restoreDB(snap); IMG_SINK = []; return {ok: false, msg: 'Import failed, nothing changed — ' + e.message}; }
   if (landing || touched.length) UI.fieldCache = null;
@@ -916,8 +934,8 @@ function buildSave(scope) {
   const media=all?DB.mediaArchive||[]:(DB.mediaArchive||[]).filter(im=>imageIds.has(im.id)||imageIds.has(im.original_id)||(im.cache_codes||[]).some(code=>selected.has(code))).map(im=>({...im,...(Array.isArray(im.cache_codes)?{cache_codes:im.cache_codes.filter(code=>selected.has(code))}:{})}));
   for(const im of media)imageIds.add(im.id);
   const payloads=all?DB.image_payloads||{}:Object.fromEntries(Object.entries(DB.image_payloads||{}).filter(([id])=>imageIds.has(id)));
-  return {...(all?DB.envelope||{}:{}), media_archive: media, recovery, conflicts: all?DB.conflicts||[]:(DB.conflicts||[]).filter(c=>selected.has(c.code)), image_payloads: payloads, format: 'geocache-field-save', version: 2, exported: new Date().toISOString(),
-    schema: {questions: ['id', 'n', 'title', 'prompt', 'location', 'context', 'instructions', 'type', 'options', 'answerFields', 'final'], questionTypes: ['text', 'textarea', 'number', 'choice', 'confirmation', 'image'], stages: ['id', 'title', 'note', 'desc', 'inputs', 'choices', 'N', 'S', 'W', 'E', 'coords', 'offset', 'checks', 'manual_coords', 'owner_answers', 'finalDetails', 'checker'], stageInputs: ['id','l','L','kind','num','ph','transform'], waypoints: ['id','prefix','name','type','code','coords','lat','lon','note','stage'], progress: ['ans','notes','st','solved','use_saved_final'], stageProgress: ['in','done','base','original','solved'], cacheExtras: ['personal_note', 'links', 'images', 'hint', 'checker']},
+  return {...(all?DB.envelope||{}:{}), media_archive: media, recovery, conflicts: all?DB.conflicts||[]:(DB.conflicts||[]).filter(c=>selected.has(c.code)), image_payloads: payloads, format: 'geocache-field-save', version: 3, exported: new Date().toISOString(),
+    schema: {questions: ['id', 'n', 'title', 'prompt', 'location', 'context', 'instructions', 'type', 'options', 'answerFields', 'final'], questionTypes: ['text', 'textarea', 'number', 'choice', 'confirmation', 'image'], stages: ['id', 'title', 'note', 'desc', 'no_location', 'inputs', 'questions', 'choices', 'N', 'S', 'W', 'E', 'coords', 'offset', 'checks', 'manual_coords', 'finalDetails', 'checker'], stageInputs: ['id','l','L','kind','num','ph','ops','transform'], waypoints: ['id','prefix','name','type','code','coords','lat','lon','note','stage'], progress: ['ans','notes','st','solved','use_saved_final'], stageProgress: ['in','done','base','original','solved'], cacheExtras: ['personal_note', 'links', 'images', 'hint', 'checker']},
     model_processing_guide: MODEL_PROCESSING_GUIDE,
     settings: {north: UI.north || 'true', decl: DECL(), mapProvider: UI.mapProvider || 'simple', apiKeys: {carto: UI.cartoKey || ''}},
     caches: codes.map(c => DB.caches[c]), trips: trips.map(t => ({id: t.id, name: t.name, emoji: t.emoji || '', codes: t.codes.filter(c => codes.includes(c))})), prog: p};
@@ -927,16 +945,148 @@ function downloadJSON(text, name) {
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 500);
 }
 
-/* ---------- derived state ---------- */
-/* A cache has two separate answer areas: Stages (solve steps that lead to the final location) and Final questions
-   (owner / EarthCache questions answered at the end). Questions that merely duplicate stage inputs are hidden. */
-function solveStages(c){return (c?.stages||[]).filter(s=>!isOwnerAnswerStage(c,s));}
-function isFinalQuestion(c,q){
-  if(q.final===true||q.stage_input===false)return true;
-  if(q.final===false||q.stage_input===true)return false;
-  return !solveStages(c).some(s=>(s.inputs||[]).length);
+/* ---------- derived state & unified stages/questions ---------- */
+/* Every cache uses a single progressive-input system: stages. A stage may have optional location,
+   coordinate/puzzle inputs, and/or questions to send to the cache owner. Top-level questions and
+   legacy owner_answers stages migrate losslessly into stage.questions. */
+let MIGRATION_REPORT = null;
+function allStageQuestionsOf(c) {
+  if (!c) return [];
+  const out = [];
+  (c.stages || []).forEach((stage, stageIndex) => {
+    (stage.questions || []).forEach((q, qIndex) => out.push({stage, q, stageIndex, qIndex}));
+  });
+  return out;
 }
-function qList(code){const c=C(code);return (c?.questions||[]).filter(q=>isFinalQuestion(c,q));}
+function findQuestion(code, qid) {
+  const c = C(code); if (!c) return null;
+  for (const stage of c.stages || []) {
+    const idx = (stage.questions || []).findIndex(q => q.id === qid);
+    if (idx >= 0) return {stage, q: stage.questions[idx], index: idx};
+  }
+  const idx = (c.questions || []).findIndex(q => q.id === qid);
+  if (idx >= 0) return {stage: null, q: c.questions[idx], index: idx};
+  return null;
+}
+function solveStages(c) { return c?.stages || []; }
+function isFinalQuestion(c, q) {
+  if (q.final === true || q.stage_input === false) return true;
+  if (q.final === false || q.stage_input === true) return false;
+  return !(c?.stages || []).some(s => !isOwnerAnswerStage(c, s) && (s.inputs || []).length);
+}
+function qList(code) {
+  const c = C(code); if (!c) return [];
+  if (isMetroTour(code)) return c.questions || [];
+  const stageQs = allStageQuestionsOf(c).map(x => x.q);
+  if (stageQs.length) return stageQs;
+  return (c.questions || []).filter(q => isFinalQuestion(c, q));
+}
+function migrateCacheQuestions(c, p) {
+  if (!c || isMetroTour(c.code)) return null;
+  const legacyOwnerStages = (c.stages || []).filter(s => isOwnerAnswerStage(c, s) && (s.inputs || []).length > 0);
+  const topAll = Array.isArray(c.questions) ? c.questions : [];
+  if (!topAll.length && !legacyOwnerStages.length) {
+    if (!c.stage_questions_version) c.stage_questions_version = 1;
+    return null;
+  }
+  const preSnap = structuredClone(c);
+  const preProg = p ? structuredClone(p) : null;
+  const existingAns = p?.ans || {};
+  const hasVal = v => v != null && (typeof v === 'object' ? Object.values(v).some(x => String(x ?? '').trim() !== '') : String(v).trim() !== '');
+  // Preserve every top-level question that is a final question OR has a saved answer or attached photo.
+  const keepTop = topAll.filter(q => (q.final !== false && q.stage_input !== true) || hasVal(existingAns[q.id]) || (c.images || []).some(im => im.qid === q.id));
+  const preMatchedImgQids = new Set((c.images || []).map(im => im.qid).filter(qid => qid && (topAll.some(q => q.id === qid) || allStageQuestionsOf(c).some(x => x.q.id === qid))));
+  const preAnsKeys = Object.keys(existingAns).filter(k => hasVal(existingAns[k]));
+  let movedQuestions = 0, convertedOwner = 0, preservedAnswers = 0;
+  try {
+    // Archive pre-migration record into DB.recovery for safety.
+    DB.recovery = DB.recovery || {};
+    const recArr = DB.recovery[c.code] || (DB.recovery[c.code] = []);
+    const recEntry = {archived: new Date().toISOString(), reason: 'stage-questions-migration', record: preSnap};
+    if (!recArr.some(x => jsonEqual(x.record, preSnap))) recArr.push(recEntry);
+    c.stages = Array.isArray(c.stages) ? c.stages : [];
+    const usedQids = new Set(allStageQuestionsOf(c).map(x => x.q.id));
+    // 1. Convert legacy owner_answers stage inputs into stage questions.
+    for (const s of legacyOwnerStages) {
+      s.questions = Array.isArray(s.questions) ? s.questions : [];
+      (s.inputs || []).forEach((def, j) => {
+        let qid = 'q_' + s.id + '_' + (def.id || j);
+        while (usedQids.has(qid)) qid = 'q' + uid();
+        usedQids.add(qid);
+        s.questions.push({id: qid, n: '', title: '', prompt: def.l || ('Question ' + (j + 1)), type: 'textarea', location: '', context: '', instructions: '', options: [], answerFields: [], send: true});
+        const oldVal = p?.st?.[s.id]?.in?.[j];
+        if (hasVal(oldVal)) {
+          const targetProg = p || PR(c.code);
+          targetProg.ans = targetProg.ans || {};
+          if (!hasVal(targetProg.ans[qid])) targetProg.ans[qid] = typeof oldVal === 'object' ? (oldVal.value ?? oldVal.legacy ?? '') : String(oldVal);
+          preservedAnswers++;
+        }
+        convertedOwner++;
+      });
+      s.inputs = [];
+      delete s.owner_answers;
+      if (!s.coords && !s.N && !s.S && !s.offset && !(s.choices || []).length && !s.manual_coords) s.no_location = true;
+    }
+    // 2. Move top-level questions into a stage.
+    if (keepTop.length) {
+      let target = null;
+      const last = c.stages.at(-1);
+      if (!c.stages.length) {
+        target = {id: 's1', title: 'Questions', note: '', desc: '', no_location: c.lat == null && c.lon == null, inputs: [], questions: [], choices: [], N: '', S: '', W: '', E: '', coords: '', finalDetails: '', checker: []};
+        c.stages.push(target);
+      } else if (last && !last.coords && !last.N && !last.S && !last.offset && !(last.choices || []).length && !last.manual_coords && !(last.inputs || []).length) {
+        target = last;
+      } else {
+        let sid = 's_questions';
+        while (c.stages.some(s => s.id === sid)) sid = 's_' + uid();
+        target = {id: sid, title: 'Final questions', note: '', desc: '', no_location: true, inputs: [], questions: [], choices: [], N: '', S: '', W: '', E: '', coords: '', finalDetails: '', checker: []};
+        c.stages.push(target);
+      }
+      target.questions = Array.isArray(target.questions) ? target.questions : [];
+      for (const q of keepTop) {
+        if (usedQids.has(q.id)) continue;
+        usedQids.add(q.id);
+        target.questions.push({...q, send: q.send !== false});
+        if (hasVal(existingAns[q.id])) preservedAnswers++;
+        movedQuestions++;
+      }
+    }
+    c.questions = [];
+    c.stage_questions_version = 1;
+    // 3. Zero-loss verification.
+    const postQids = new Set(allStageQuestionsOf(c).map(x => x.q.id));
+    for (const q of keepTop) if (!postQids.has(q.id)) throw Error('Migration lost question ' + q.id);
+    for (const qid of preMatchedImgQids) if (!postQids.has(qid)) throw Error('Migration broke photo link ' + qid);
+    for (const k of preAnsKeys) if (!hasVal((DB.prog[c.code]?.ans || p?.ans || {})[k])) throw Error('Migration lost answer ' + k);
+    return {code: c.code, movedQuestions, convertedOwner, preservedAnswers};
+  } catch (err) {
+    Object.assign(c, preSnap);
+    if (preProg && p) Object.assign(p, preProg);
+    throw err;
+  }
+}
+function migrateAllCaches() {
+  const details = [];
+  for (const c of Object.values(DB.caches || {})) {
+    try {
+      const r = migrateCacheQuestions(c, DB.prog[c.code]);
+      if (r) details.push(r);
+    } catch (err) {
+      toast('Could not migrate ' + c.code + ': ' + err.message);
+    }
+  }
+  if (details.length) {
+    MIGRATION_REPORT = {
+      at: new Date().toISOString(),
+      caches: details.length,
+      questions: details.reduce((a, x) => a + x.movedQuestions + x.convertedOwner, 0),
+      answers: details.reduce((a, x) => a + x.preservedAnswers, 0),
+      details
+    };
+    save();
+  }
+  return MIGRATION_REPORT;
+}
 const needsAnswers = c => !isMetroTour(c.code) && (['Virtual', 'EarthCache'].includes(c.type) || qList(c.code).length > 0 || ownerStageAnswers(c.code).length > 0);
 function answerFilled(q, v) { if (q.type === 'image') return v === 'Photo will be attached to log!' || (C(q._code || '')?.images || []).some(im => im.qid === q.id); if (typeof v === 'object' && v) { const fields = q.answerFields || []; return fields.length ? fields.every(f => String(v[f.id] ?? '').trim().length > 0) : Object.values(v).some(x => String(x ?? '').trim()); } return String(v ?? '').trim().length > 0; }
 function answered(code) { if(isMetroTour(code))return metroCount(); const a = prog(code).ans || {}; return qList(code).filter(q => { q._code = code; const yes = answerFilled(q, a[q.id]); delete q._code; return yes; }).length; }
@@ -1309,6 +1459,11 @@ function stageMissingAnswers(code,sid) {
   if(stage.choices?.length && !stage.choices.some(c=>c.id===values._choice))missing.push('Select an answer');
   if(stage.manual_coords && !parseLoc(state.solved))missing.push('Enter the returned / observed coordinates');
   if(stage.offset?.base==='manual' && !parseLoc(state.base||stage.offset.base_coords))missing.push('Enter original posted coordinates');
+  const ans = prog(code).ans || {};
+  (stage.questions || []).forEach((q, i) => {
+    q._code = code; const ok = answerFilled(q, ans[q.id]); delete q._code;
+    if (!ok) missing.push(q.title || q.prompt || ('Question ' + (i + 1)));
+  });
   return missing;
 }
 function updateStageCompletion(code,sid) {
@@ -1372,7 +1527,7 @@ function upgradeStageLayout(c) {
 }
 /* stage text format:  "# Title", "note:", "in: Label | ABCD [| date|num|text] [| placeholder]", "choice: Answer | coordinates [| note]", "N:" "S:" "W:" "E:", "coords:", "final:", "checker:" */
 function stagesToText(stages, includeIds = true) {
-  return (stages || []).map(s => ['# ' + s.title, includeIds && s.id && 'id: ' + s.id, s.note && 'note: ' + s.note.replace(/\n/g, ' '),
+  return (stages || []).map(s => ['# ' + s.title, includeIds && s.id && 'id: ' + s.id, s.no_location && 'noloc: true', s.note && 'note: ' + s.note.replace(/\n/g, ' '),
     ...s.inputs.flatMap(d => ['in: ' + [d.l, d.L].concat(d.kind === 'text' ? ['text', d.ph] : d.date ? ['date', d.ph] : d.num ? ['num', d.ph] : d.ph ? ['', d.ph] : []).join(' | ').replace(/( \| )+$/, '')].concat(d.ops?.length ? ['calc: ' + d.ops.join(', ')] : [])),
     ...(s.choices || []).map(d => 'choice: ' + [d.label, d.coords, d.note].filter(Boolean).join(' | ')),
     s.coords && 'coords: ' + s.coords, s.N && 'N: ' + s.N, s.S && 'S: ' + s.S, s.W && 'W: ' + s.W, s.E && 'E: ' + s.E,
@@ -1380,14 +1535,14 @@ function stagesToText(stages, includeIds = true) {
 }
 function textToStages(text, prev) {
   const out = []; let cur = null;
-  const mk = title => ({id: '', title, note: '', desc: '', inputs: [], choices: [], N: '', S: '', W: '', E: '', coords: '', finalDetails: '', checker: []});
+  const mk = title => ({id: '', title, note: '', desc: '', no_location: false, inputs: [], questions: [], choices: [], N: '', S: '', W: '', E: '', coords: '', finalDetails: '', checker: []});
   String(text).split('\n').forEach(line => {
     const t = line.trim(); if (!t) return;
     if (t[0] === '#') { cur = mk(t.replace(/^#+\s*/, '') || 'Stage'); out.push(cur); return; }
     if (!cur) { cur = mk('Stage 1'); out.push(cur); }
-    const m = t.match(/^(id|note|in|calc|choice|coords|final|checker|N|S|W|E)\s*:\s*(.*)$/i); if (!m) return;
+    const m = t.match(/^(id|note|noloc|in|calc|q|choice|coords|final|checker|N|S|W|E)\s*:\s*(.*)$/i); if (!m) return;
     const k = m[1].toLowerCase(), v = m[2].trim();
-    if (k === 'id') cur.id = safeImportId(v,'stage'); else if (k === 'note') cur.note = v; else if (k === 'coords') cur.coords = v; else if (k === 'final') cur.finalDetails = v;
+    if (k === 'id') cur.id = safeImportId(v,'stage'); else if (k === 'noloc') cur.no_location = !/^(false|no|0)$/i.test(v); else if (k === 'note') cur.note = v; else if (k === 'q') { if (v) cur.questions.push({id: 'q' + uid(), n: '', title: '', prompt: v, type: 'text', location: '', context: '', instructions: '', options: [], answerFields: [], send: true}); } else if (k === 'coords') cur.coords = v; else if (k === 'final') cur.finalDetails = v;
     else if (k === 'checker') { const p = v.split('|').map(x => x.trim()); if (p.length === 1) cur.checker.push({label: /certitude/i.test(p[0]) ? 'Certitude' : 'Coordinate checker', url: p[0]}); else if (p[1]) cur.checker.push({label: p[0] || 'Coordinate checker', url: p[1]}); }
     else if (k === 'calc') {
       const last = cur.inputs.at(-1); if (!last) throw Error('Put a “calc:” line directly under the “in:” line it applies to.');
@@ -1423,7 +1578,7 @@ function textToStages(text, prev) {
       choiceIds.add(id);
       return matches.length===1?{...matches[0],...choice,id}:{...choice,id};
     });
-    const parsed={...stage,inputs,choices,desc:old.desc||''};
+    const parsed={...stage,inputs,choices,desc:old.desc||'',questions:(old.questions||[]).concat(stage.questions||[])};
     if(stage.note===String(old.note||'').replace(/\n/g,' '))parsed.note=old.note;
     if(stage.finalDetails && stage.finalDetails===String(old.finalDetails||'').replace(/\n/g,' '))parsed.finalDetails=old.finalDetails;
     Object.assign(stage,{...old,...parsed});
@@ -2470,12 +2625,15 @@ function ownerStageAnswers(code) {
 }
 function buildMsg(code) {
   const c = C(code), a = prog(code).ans || {}, lines = [];
-  qList(code).forEach((q, i) => {
-    if (q.type === 'image') { if (isMetroTour(code) ? metroDone(i) : a[q.id] === 'Photo will be attached to log!' || (c.images || []).some(im => im.qid === q.id)) lines.push(`${qnum(q, i)}. Photo will be attached to log!`); return; }
-    const v = a[q.id]; if (v && typeof v === 'object') { const sub = (q.answerFields || []).map(f => { const raw = String(v[f.id] ?? '').trim(); return raw ? `${f.label}: ${raw}${f.unit ? ' ' + f.unit : ''}` : ''; }).filter(Boolean); if (sub.length) lines.push(`${qnum(q, i)}. ${sub.join('; ')}`); }
-    else if (v != null && String(v).trim()) lines.push(`${qnum(q, i)}. ${String(v).trim()}`);
+  const entries = isMetroTour(code) ? (c.questions || []).map((q, i) => ({stageIndex: 0, q, qIndex: i})) : allStageQuestionsOf(c).filter(x => x.q.send !== false);
+  const multiStages = !isMetroTour(code) && new Set(entries.map(x => x.stageIndex)).size > 1;
+  entries.forEach(({stageIndex, q, qIndex}, i) => {
+    const prefix = multiStages ? `Stage ${stageIndex + 1} · ${qnum(q, qIndex)}. ` : `${qnum(q, i)}. `;
+    if (q.type === 'image') { if (isMetroTour(code) ? metroDone(i) : a[q.id] === 'Photo will be attached to log!' || (c.images || []).some(im => im.qid === q.id)) lines.push(`${prefix}Photo will be attached to log!`); return; }
+    const v = a[q.id]; if (v && typeof v === 'object') { const sub = (q.answerFields || []).map(f => { const raw = String(v[f.id] ?? '').trim(); return raw ? `${f.label}: ${raw}${f.unit ? ' ' + f.unit : ''}` : ''; }).filter(Boolean); if (sub.length) lines.push(`${prefix}${sub.join('; ')}`); }
+    else if (v != null && String(v).trim()) lines.push(`${prefix}${String(v).trim()}`);
   });
-  ownerStageAnswers(code).forEach((answer,i)=>{if(answer.value)lines.push(`${qList(code).length+i+1}. ${answer.label}: ${answer.value}`);});
+  ownerStageAnswers(code).forEach((answer,i)=>{if(answer.value)lines.push(`${entries.length+i+1}. ${answer.label}: ${answer.value}`);});
   const kind = c.type === 'EarthCache' ? 'EarthCache' : c.type === 'Virtual' ? 'virtual cache' : 'cache';
   return `Thanks for the ${kind}! ${lines.length === 1 ? 'Here is my answer to the question:' : 'Here are my answers to the questions:'}\n` + lines.join('\n');
 }
@@ -2531,7 +2689,7 @@ const navBtns = (lat, lon, name) => `<div class="btns"><button class="btn sm pri
 /* where is stage i?  its own listed coordinates, a listed waypoint, the previous stage's solved formula, or (stage 1) the posted coordinates */
 function firstCachePosition(c){const original=parseLoc(c.original_coords||c.extra?.original_coords||'');if(original)return {lat:original[0],lon:original[1],src:'original cache position'};return c.lat!=null&&c.lon!=null?{lat:c.lat,lon:c.lon,src:c.extra?.coords_corrected?'stored cache position (original not saved)':'cache position'}:null;}
 function stageLoc(code, i) {
-  const c = C(code), st = (c.stages || [])[i]; if (!st) return null;
+  const c = C(code), st = (c.stages || [])[i]; if (!st || st.no_location) return null;
   if(i===c.stages.length-1 && prog(code).use_saved_final){const saved=parseLoc(prog(code).solved);if(saved)return {lat:saved[0],lon:saved[1],src:'saved final coordinates'};}
   if(st.offset?.base==='manual'){const entered=parseLoc(prog(code).st?.[st.id]?.base||st.offset.base_coords||'');if(!entered)return i===0?firstCachePosition(c):null;if(i===0)return {lat:entered[0],lon:entered[1],src:'original posted coordinates entered by you'};}
   const original=parseLoc(prog(code).st?.[st.id]?.original||c.original_coords||'');
@@ -2550,7 +2708,7 @@ function updNextUp(code) {
   if (i < 0) { el.innerHTML = '<span class="note">All stages complete.</span>'; return; }
   const loc = stageLoc(code, i), title = c.stages[i].title;
   el.innerHTML = loc ? `<div class="nu"><div><b>Next up · ${esc(title)}</b><small>${esc(dmText(loc.lat, loc.lon))} · ${esc(loc.src)}</small></div>${navBtns(loc.lat, loc.lon, title)}</div>`
-    : `<div class="nu"><div><b>Next up · ${esc(title)}</b><small>Location not known yet — ${i > 0 ? 'finish the previous stage’s puzzle to get it' : 'no posted coordinates on this cache'}.</small></div></div>`;
+    : `<div class="nu"><div><b>Next up · ${esc(title)}</b><small>${!stageExpectsLocation(c, i) ? 'No location for this stage.' : 'Location not known yet — ' + (i > 0 ? 'finish the previous stage’s puzzle to get it.' : 'no posted coordinates on this cache.')}</small></div></div>`;
 }
 function wpHTML(w) {
   const valid=Number.isFinite(w.lat)&&Number.isFinite(w.lon)&&Math.abs(w.lat)<=90&&Math.abs(w.lon)<=180;
@@ -2585,6 +2743,7 @@ function finalContainerHTML(code){
  const hint=Object.hasOwn(prog(code),'final_hint_override')?prog(code).final_hint_override:c.hint && !/^none$/i.test(c.hint.trim())?c.hint:'';
  const size=c.size&&!/^(?:none|not chosen|unknown)$/i.test(c.size)?c.size:'';
 
+ if(!destination && !unique.length && !hint && (!size || ['Virtual','EarthCache'].includes(c.type))) return '';
  return `<div class="qh">Final location &amp; hide</div><section class="final-container">${destination?`<div class="c">${esc(dmText(destination.lat,destination.lon))}</div><p class="note">${esc(destination.source)}</p>${navBtns(destination.lat,destination.lon,c.name+' — final')}`:'<p class="note">Final coordinates will appear here when saved or calculated.</p>'}${size?`<p class="note">Container size: ${esc(size)}</p>`:''}${unique.map(text=>`<div class="desc md">${renderMd(text)}</div>`).join('')}${hint?`<div class="desc md"><b>Hint</b><br>${renderMd(hint)}</div>`:''}<button class="btn sm" data-act="edit-final-info" data-code="${code}">Edit final details</button></section>`;
 }
 function stageHTML(code, s, i, cur) {
@@ -2601,15 +2760,16 @@ function stageHTML(code, s, i, cur) {
     ${s.inputs.length && !(isOwnerAnswerStage(C(code),s)) ? `<div class="grid">${s.inputs.map((d, j) => `<div><span class="sprompt" contenteditable="true" role="textbox" aria-label="Edit prompt for ${esc(d.L || 'field ' + (j + 1))}" data-slabel="${code}|${s.id}|${j}">${esc(d.l || ('Value of ' + d.L))}</span><input style="${['observations','derived'].includes(d.transform?.kind)?'display:none':''}" inputmode="${d.kind === 'text' || d.transform?.kind==='alphabet' || ['letters','count','alphabet'].includes(d.transform?.steps?.[0]?.op) ? 'text' : 'decimal'}" data-sin="${code}|${s.id}|${j}" aria-label="Answer for ${esc(d.L || d.l)}" placeholder="${esc(observationPlaceholder(d))}" value="${esc(typeof st.in?.[j]==='object'?(st.in[j]?.value??''):(st.in?.[j]??''))}">${d.transform?.kind==='observations'?d.transform.labels.map((label,k)=>`<label>${esc(label)}<input data-rawpart="${code}|${s.id}|${j}|${k}" placeholder="${esc(expectedInputPlaceholder({label,type:'number'}))}" value="${esc(st.in?.[j]?.[k]??'')}" inputmode="decimal"></label>`).join(''):''}${d.transform?.steps?.some(step=>step.op==='chooseDigit')?`<label>Which digit? (source is ambiguous)<select data-rawpart="${code}|${s.id}|${j}|position"><option value="">Choose if more than one digit</option>${[1,2].map(k=>`<option value="${k}" ${st.in?.[j]?.position==k?'selected':''}>Digit ${k}</option>`).join('')}</select></label>`:''}${d.ops?.length?`<small class="calculation-hint">Then ${esc(d.ops.join(', '))}</small>`:d.transform?'<small class="calculation-hint">Calculated automatically</small>':''}${d.L?`<small data-derived="${code}|${s.id}|${j}"></small>`:''}</div>`).join('')}</div>` : ''}
     ${s.offset?.base==='manual' ? `<label>Original posted coordinates (saved cache coordinates are corrected)<input data-sbase="${code}|${s.id}" value="${esc(st.base||'')}" placeholder="Enter original N … W … from listing"></label>` : ''}
     ${s.manual_coords ? `<label>Coordinates returned by checker / found on site<input data-sresolved="${code}|${s.id}" value="${esc(st.solved||'')}" placeholder="N 38° … W 077° …"></label>` : ''}
+    ${(s.questions || []).length ? `<div class="stageqs">${s.questions.map((q, qi) => taskHTML(code, q, qi)).join('')}</div>` : ''}
     <div id="seq-${code}-${s.id}"></div><div class="res" id="sres-${code}-${s.id}"></div>
-    <div class="btns" style="margin-top:8px"><button class="btn sm ${EDITMD[code + '|' + s.id] ? 'pri' : ''}" data-act="edit-stage-text" data-code="${code}" data-sid="${s.id}">${EDITMD[code + '|' + s.id] ? 'Done' : (s.desc ? 'Edit text & links' : '+ Add text / links')}</button></div>
+    <div class="btns" style="margin-top:8px"><button class="btn sm ${EDITMD[code + '|' + s.id] ? 'pri' : ''}" data-act="edit-stage-text" data-code="${code}" data-sid="${s.id}">${EDITMD[code + '|' + s.id] ? 'Done' : (s.desc ? 'Edit text & links' : '+ Add text / links')}</button><button class="btn sm" data-act="addq" data-code="${code}" data-sid="${s.id}">+ Add question</button></div>
     <label class="stagecomplete"><input type="checkbox" data-sdone="${code}|${s.id}" ${st.done ? 'checked' : stageMissingAnswers(code,s.id).length && !allowEarlierCompletion(code) ? 'aria-disabled="true"' : ''}><span class="stagecheck" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 10.5l4 4L16 6.5"/></svg></span><span class="stagemsg"><b>${st.done ? (st.done_without_answers?'Stage completed · saved-final override':'Stage completed') : 'Mark stage complete'}</b><small>${st.done ? 'Tap to reopen this stage' : 'Save your progress and continue'}</small></span></label>
   </details>`;
 }
 function stagesHTML(code) {
   if(isMetroTour(code))return metroStagesHTML(code);
   const c = C(code), stages = c.stages || [];
-  if (!stages.length && c.type !== 'Multi') return '';
+  if (!stages.length && !['Multi', 'EarthCache', 'Virtual'].includes(c.type)) return '';
   const p = prog(code), focused=stages.findIndex(s=>s.id===p.focus_stage), cur = focused>=0?focused:stages.findIndex(s => !((p.st || {})[s.id] || {}).done);
   const shown=solveStages(c);
   return `<div class="qh">Stages (${stageDone(code)}/${shown.length})</div>
@@ -2703,7 +2863,7 @@ function renderCardHTML(code, i) {
       ${fillHTML(c)}${UI.scope.k !== 'trip' || UI.fieldCache ? `<div class="note" data-distance="${code}">${esc(distanceText(code))}</div>` : ''}${photoBadge(c)}
       ${(c.policy || []).map(x => `<div class="policy">${esc(x)}</div>`).join('')}
       ${c.description ? `<details><summary>Full description</summary><div class="desc">${linkify(c.description)}</div></details>` : ''}
-      ${metroEntryHTML(code)}${savedFinalHTML(code)}${hintLinksHTML(code)}${waypointsHTML(code)}${imagesHTML(code)}${stagesHTML(code)}${puzzleHTML(code)}${questionsHTML(code)}
+      ${metroEntryHTML(code)}${savedFinalHTML(code)}${hintLinksHTML(code)}${waypointsHTML(code)}${imagesHTML(code)}${stagesHTML(code)}${puzzleHTML(code)}
       ${actionsHTML(code)}
       ${needsAnswers(c) ? `<details><summary>Message preview</summary><pre class="prev" id="prev-${code}">${esc(buildMsg(code))}</pre></details>` : ''}
       ${c.logging ? `<details><summary>Logging requirements (original text)</summary><div class="req">${linkify(c.logging)}</div></details>` : ''}
@@ -2967,6 +3127,7 @@ function renderData() {
 function render() {
   THUMB_OBSERVER?.disconnect();
   upgradeMetroTour();
+  migrateAllCaches();
   ['plan', 'field', 'data'].forEach(t => $('#t-' + t).classList.toggle('on', UI.tab === t));
   UI.tab === 'plan' ? renderPlan() : UI.tab === 'data' ? renderData() : renderField();
   refreshHeader(); renderDrawer();
@@ -3090,8 +3251,8 @@ document.addEventListener('click', async e => {
     if (win) { win.opener=null; win.location.href=url; } else if (url) window.open(url, '_blank', 'noopener'); return;
   }
   if (act === 'editq') { const k = code + '|' + el.dataset.qid; EDIT[k] = !EDIT[k]; rerenderCard(code); return; }
-  if (act === 'delq') { const c = C(code); c.questions = c.questions.filter(q => q.id !== el.dataset.qid); if (prog(code).ans) delete prog(code).ans[el.dataset.qid]; delete EDIT[code + '|' + el.dataset.qid]; save(); rerenderCard(code); return; }
-  if (act === 'addq') { const q = {id: 'q' + uid(), n: '', prompt: 'New question', title: '', type: 'text', location: '', context: '', instructions: '', options: [], answerFields: []}; C(code).questions.push(q); EDIT[code + '|' + q.id] = true; save(); rerenderCard(code); return; }
+  if (act === 'delq') { const c = C(code), hit = findQuestion(code, el.dataset.qid); if (hit?.stage) hit.stage.questions = hit.stage.questions.filter(q => q.id !== el.dataset.qid); else c.questions = (c.questions || []).filter(q => q.id !== el.dataset.qid); if (prog(code).ans) delete prog(code).ans[el.dataset.qid]; delete EDIT[code + '|' + el.dataset.qid]; save(); rerenderCard(code); return; }
+  if (act === 'addq') { const c = C(code); c.stages = c.stages || []; let st = el.dataset.sid ? c.stages.find(s => s.id === el.dataset.sid) : c.stages.at(-1); if (!st) { st = {id: 's' + (c.stages.length + 1), title: 'Questions', note: '', desc: '', no_location: c.lat == null && c.lon == null, inputs: [], questions: [], choices: [], N: '', S: '', W: '', E: '', coords: '', finalDetails: '', checker: []}; c.stages.push(st); } st.questions = st.questions || []; const q = {id: 'q' + uid(), n: '', prompt: 'New question', title: '', type: 'text', location: '', context: '', instructions: '', options: [], answerFields: [], send: true}; st.questions.push(q); EDIT[code + '|' + q.id] = true; save(); rerenderCard(code); return; }
   if (act === 'pickemoji') { const i = g('temoji'); if (i) i.value = el.dataset.e; return; }
   if (act === 'edit-details') { detailsModal(code); return; }
   if (act === 'savedetails') {
@@ -3212,11 +3373,11 @@ document.addEventListener('keydown', e => {
 document.addEventListener('input', e => {
   const t = e.target, d = t.dataset;
   if (d.mdf) { const [c, sid, f] = d.mdf.split('|'); if (sid === '_') { PR(c).notes = t.value; t.previousElementSibling.innerHTML = mdMarkup(t.value); autogrow(t); scheduleSave(); return; } const st = C(c).stages.find(x => x.id === sid); if (st) { st[f] = f === 'note' ? t.value.replace(/\n/g, ' ') : t.value; if (f === 'note' && t.value !== st[f]) t.value = st[f]; t.previousElementSibling.innerHTML = mdMarkup(t.value); autogrow(t); scheduleSave(); } return; }
-  if (d.ans) { const [c, q] = d.ans.split('|'); PR(c).ans[q] = t.value; autogrow(t); scheduleSave(); refreshCard(c); return; }
-  if (d.qprompt) { const [c, q] = d.qprompt.split('|'), qq = C(c).questions.find(x => x.id === q); if (qq) { qq.prompt = t.value; const qt = t.closest('.task').querySelector('.qt'); if (qt && !qq.title) qt.textContent = t.value || 'Photo task'; scheduleSave(); refreshCard(c); } return; }
-  if (d.qfield) { const [c, q, f] = d.qfield.split('|'), qq = C(c).questions.find(x => x.id === q); if (qq) { qq[f] = t.value; if (f === 'title') { const qt = t.closest('.task')?.querySelector('.qt'); if (qt) qt.textContent = t.value || qq.prompt || 'Photo task'; } scheduleSave(); refreshCard(c); } return; }
-  if (d.afield) { const [c, q, f] = d.afield.split('|'), p = PR(c); if (!p.ans[q] || typeof p.ans[q] !== 'object') p.ans[q] = {}; p.ans[q][f] = t.value; scheduleSave(); refreshCard(c); return; }
-  if (d.qnum) { const [c, q] = d.qnum.split('|'), qq = C(c).questions.find(x => x.id === q); if (qq) { qq.n = t.value.trim().replace(/[.):]+$/, ''); const n = t.closest('.task').querySelector('.n'); if (n) n.textContent = qq.n || ''; scheduleSave(); refreshCard(c); } return; }
+  if (d.ans) { const [c, q] = d.ans.split('|'); PR(c).ans[q] = t.value; autogrow(t); scheduleSave(); refreshCard(c); const h = findQuestion(c, q); if (h?.stage) updateStageCompletion(c, h.stage.id); return; }
+  if (d.qprompt) { const [c, q] = d.qprompt.split('|'), qq = findQuestion(c, q)?.q; if (qq) { qq.prompt = t.value; const qt = t.closest('.task').querySelector('.qt'); if (qt && !qq.title) qt.textContent = t.value || 'Photo task'; scheduleSave(); refreshCard(c); } return; }
+  if (d.qfield) { const [c, q, f] = d.qfield.split('|'), qq = findQuestion(c, q)?.q; if (qq) { qq[f] = t.value; if (f === 'title') { const qt = t.closest('.task')?.querySelector('.qt'); if (qt) qt.textContent = t.value || qq.prompt || 'Photo task'; } scheduleSave(); refreshCard(c); } return; }
+  if (d.afield) { const [c, q, f] = d.afield.split('|'), p = PR(c); if (!p.ans[q] || typeof p.ans[q] !== 'object') p.ans[q] = {}; p.ans[q][f] = t.value; scheduleSave(); refreshCard(c); const h = findQuestion(c, q); if (h?.stage) updateStageCompletion(c, h.stage.id); return; }
+  if (d.qnum) { const [c, q] = d.qnum.split('|'), qq = findQuestion(c, q)?.q; if (qq) { qq.n = t.value.trim().replace(/[.):]+$/, ''); const n = t.closest('.task').querySelector('.n'); if (n) n.textContent = qq.n || ''; scheduleSave(); refreshCard(c); } return; }
   if(d.soriginal){const [code,sid]=d.soriginal.split('|');const p=PR(code);p.st[sid]=p.st[sid]||{in:{},done:false};p.st[sid].original=t.value;scheduleSave();refreshStageResults(code);return;}
   if(d.sbase){const [code,sid]=d.sbase.split('|');const p=PR(code);p.st[sid]=p.st[sid]||{in:{},done:false};p.st[sid].base=t.value;scheduleSave();refreshStageResults(code);return;}
   if(d.sresolved){const [code,sid]=d.sresolved.split('|');const p=PR(code);p.st[sid]=p.st[sid]||{in:{},done:false};p.st[sid].solved=t.value;scheduleSave();refreshStageResults(code);return;}
@@ -3234,9 +3395,9 @@ document.addEventListener('change', async e => {
   const t = e.target, d = t.dataset;
   if(d.metroCheck!=null){setMetroDone(+d.metroCheck,t.checked,t.closest('label')||t);return;}
   if(d.metroPhoto!=null){const i=+d.metroPhoto;await attachImages(METRO_CODE,[...t.files],{kind:'answer',qid:'q'+(i+1),from:t.closest('label')});t.value='';return;}
-  if (d.qtype) { const [c, q] = d.qtype.split('|'), qq = C(c).questions.find(x => x.id === q); if (qq) { qq.type = t.value; save(); rerenderCard(c); } return; }
+  if (d.qtype) { const [c, q] = d.qtype.split('|'), qq = findQuestion(c, q)?.q; if (qq) { qq.type = t.value; save(); rerenderCard(c); } return; }
   if (d.qphoto) { const [c, q] = d.qphoto.split('|'); attachImages(c, [...t.files], {kind: 'answer', qid: q}); t.value = ''; return; }
-  if (d.acheck) { const [c, q] = d.acheck.split('|'); PR(c).ans[q] = t.checked ? 'Confirmed' : ''; save(); refreshCard(c); return; }
+  if (d.acheck) { const [c, q] = d.acheck.split('|'); PR(c).ans[q] = t.checked ? 'Confirmed' : ''; save(); refreshCard(c); const h = findQuestion(c, q); if (h?.stage) updateStageCompletion(c, h.stage.id); return; }
   if (d.schoice) { const [c, s] = d.schoice.split('|'), p = PR(c), st = p.st[s] || (p.st[s] = {in: {}, done: false}); st.in._choice = t.value; save(); refreshStageResults(c); return; }
   if (d.attach) { attachImages(d.attach, [...t.files]); t.value = ''; return; }
   if (d.sdone) {
@@ -3344,12 +3505,12 @@ function fillIssues(c) {
   const a=[...(c.extra?.audit_notes||[])];
   if (c.lat==null || c.lon==null) a.push('Posted coordinates missing');
   if (!c.description) a.push('Listing description missing');
-  if (!isMetroTour(c.code) && ['Virtual','EarthCache'].includes(c.type) && !(c.questions||[]).length) a.push('Questions need preparation');
+  if (!isMetroTour(c.code) && ['Virtual','EarthCache'].includes(c.type) && !qList(c.code).length) a.push('Questions need preparation');
   if (['Multi','Puzzle'].includes(c.type) && !(c.stages||[]).length) a.push('Stages need preparation');
   if (c.auto_stages) a.push('Automatically suggested stages need review');
-  const photoMissing=(c.questions||[]).filter(q=>q.type==='image' && !(c.images||[]).some(im=>im.qid===q.id));
+  const photoMissing=qList(c.code).filter(q=>q.type==='image' && !(c.images||[]).some(im=>im.qid===q.id));
   if(photoMissing.length) a.push(photoMissing.length+' photo task(s) have no attached photo');
-  const orphan = Object.keys(prog(c.code).ans||{}).filter(id=>!(c.questions||[]).some(q=>q.id===id)&&!(isMetroTour(c.code)&&/^q(?:[1-9]|1[0-6])$/.test(id)));
+  const orphan = Object.keys(prog(c.code).ans||{}).filter(id=>!qList(c.code).some(q=>q.id===id)&&!(isMetroTour(c.code)&&/^q(?:[1-9]|1[0-6])$/.test(id)));
   if (orphan.length) a.push(orphan.length+' saved answer(s) have no matching question; retained in export');
   const orphanStages = Object.keys(prog(c.code).st||{}).filter(id=>!(c.stages||[]).some(s=>s.id===id));
   if (orphanStages.length) a.push(orphanStages.length+' saved stage(s) have no matching definition; retained in export');
@@ -3358,10 +3519,15 @@ function fillIssues(c) {
   return a;
 }
 function fillHTML(c) { const a=fillIssues(c); return a.length?`<details class="warnbox"><summary>Data needs attention (${a.length})</summary>${a.map(x=>`<p>${esc(x)}</p>`).join('')}</details>`:''; }
+function migrationReportHTML() {
+  if (!MIGRATION_REPORT) return '';
+  const r = MIGRATION_REPORT;
+  return `<div class="panel" id="migration-report"><h3>Stage &amp; question upgrade complete</h3><p>Migrated ${r.caches} cache${r.caches === 1 ? '' : 's'} (${r.questions} question${r.questions === 1 ? '' : 's'}, ${r.answers} saved answer${r.answers === 1 ? '' : 's'} preserved). Prior records are kept in recovery below.</p></div>`;
+}
 function syncReviewHTML() {
   const pending=(DB.conflicts||[]).filter(c=>!c.resolved);
   const incomplete=Object.values(DB.caches).filter(c=>fillIssues(c).length);
-  return `<div class="panel"><h3>Save health &amp; mismatches</h3><p>${pending.length} unresolved progress mismatches · ${incomplete.length} caches need attention. Both versions stay in exports, including resolved mismatches and prior listing records.</p><details><summary>Previous listing versions (retained for recovery)</summary><p>These records preserve earlier descriptions, questions, stages and other listing fields when imports change them. Saved answers remain under their original IDs.</p><pre class="prev">${esc(JSON.stringify(DB.recovery || {}, null, 2))}</pre></details>
+  return migrationReportHTML() + `<div class="panel"><h3>Save health &amp; mismatches</h3><p>${pending.length} unresolved progress mismatches · ${incomplete.length} caches need attention. Both versions stay in exports, including resolved mismatches and prior listing records.</p><details><summary>Previous listing versions (retained for recovery)</summary><p>These records preserve earlier descriptions, questions, stages and other listing fields when imports change them. Saved answers remain under their original IDs.</p><pre class="prev">${esc(JSON.stringify(DB.recovery || {}, null, 2))}</pre></details>
   ${pending.map(c=>`<details><summary>${esc(c.code)} · ${esc(c.path.join(' / '))}</summary><p>Current: <code>${esc(JSON.stringify(c.local))}</code></p><p>Imported: <code>${esc(JSON.stringify(c.incoming))}</code></p><button class="btn sm" data-act="resolve-sync" data-id="${esc(c.id)}" data-side="local">Keep current</button> <button class="btn sm" data-act="resolve-sync" data-id="${esc(c.id)}" data-side="incoming">Use imported</button></details>`).join('')}
   <details><summary>Missing data and unmatched progress</summary>${incomplete.map(c=>`<p><b>${esc(c.code)}</b>: ${fillIssues(c).map(esc).join(' · ')}</p>`).join('')}</details></div>`;
 }
