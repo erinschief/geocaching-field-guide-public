@@ -254,7 +254,7 @@ input[type=file]{font-size:14px;margin:6px 0;max-width:100%}
 select{font:inherit;font-size:16px;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);max-width:100%}
 .drawer{position:fixed;inset:0;z-index:50;pointer-events:none}.drawer.open{pointer-events:auto}
 .dback{position:absolute;inset:0;background:rgba(0,0,0,.42);opacity:0;transition:opacity .2s}.drawer.open .dback{opacity:1}
-.dpanel{position:absolute;left:0;top:0;bottom:0;width:min(86vw,360px);display:flex;flex-direction:column;background:var(--card);color:var(--text);padding:calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));overflow:auto;transform:translateX(-102%);transition:transform .22s;box-shadow:6px 0 30px rgba(0,0,0,.3)}.dsearch{margin:8px 0 6px}.dsearch input{width:100%}.dfoot{margin-top:auto;padding-top:14px;border-top:1px solid var(--line)}
+.dpanel{position:absolute;left:0;top:0;bottom:0;width:min(86vw,360px);display:flex;flex-direction:column;background:var(--card);color:var(--text);padding:calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));overflow:auto;transform:translateX(-102%);transition:transform .22s;box-shadow:6px 0 30px rgba(0,0,0,.3)}.dsearch{margin:10px 0 8px}.dsearch-box{position:relative;display:flex;align-items:center}.dsearch-ico{position:absolute;left:11px;width:16px;height:16px;color:var(--muted);pointer-events:none}.dsearch input{width:100%;font:inherit;font-size:15px;padding:9px 12px 9px 34px;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--text);-webkit-appearance:none;appearance:none;transition:border-color .15s,box-shadow .15s}.dsearch input::placeholder{color:var(--muted)}.dsearch input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}.dfoot{margin-top:auto;padding-top:14px;border-top:1px solid var(--line)}
 .drawer.open .dpanel{transform:none}
 .dhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:18px}
 .drawer h4{margin:14px 0 6px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
@@ -2266,7 +2266,12 @@ function bindViewer() {
   st.addEventListener('pointercancel', e => end(e, true));
   st.addEventListener('wheel', e => {
     e.preventDefault(); if (!VW.nw || pointers.size) return;
-    VW.pose = vwZoomFrom(VW.pose, vwClamp(VW.pose.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 1, VWK.maxZoom), pos(e)); vwApply(false);
+    const raw = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
+    const dy = vwClamp(raw, -120, 120);
+    const factor = Math.exp(-dy * (e.ctrlKey ? 0.008 : 0.0025));
+    const next = vwClamp(VW.pose.zoom * factor, 1, VWK.maxZoom);
+    VW.pose = next <= 1.005 ? {x: 0, y: 0, zoom: 1} : vwZoomFrom(VW.pose, next, pos(e));
+    vwApply(false);
   }, {passive: false});
   addEventListener('resize', () => { if (st.isConnected) { VW.pose = vwConstrain(VW.pose); vwApply(false); } }, {signal: MODAL_ABORT.signal});
 }
@@ -3075,7 +3080,7 @@ function renderDrawer() {
   d.innerHTML = `<div class="dback" data-act="drawer"></div><div class="dpanel">
     <div class="dhead"><b>Field guide</b><button class="btn sm" data-act="drawer">Close</button></div>
     <div class="dsearch">
-      <input type="search" id="dsearch" value="${esc(DRAWER_QUERY)}" placeholder="Search title or GC code…" aria-label="Search caches by title or GC code" autocomplete="off" spellcheck="false">
+      <div class="dsearch-box"><svg class="dsearch-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" id="dsearch" value="${esc(DRAWER_QUERY)}" placeholder="Search title or GC code…" aria-label="Search caches by title or GC code" autocomplete="off" spellcheck="false"></div>
       <div id="dsearch-results">${drawerSearchHTML(DRAWER_QUERY)}</div>
     </div>
     <h4>Lists</h4>
