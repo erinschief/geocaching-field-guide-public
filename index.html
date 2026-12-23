@@ -860,7 +860,22 @@ async function importSave(text, o) {
       if (layoutUpgraded) upgradedFrom.set(n.code, preUpgradeStages);
       const old = C(n.code);
       if (!(old && (old.stages || []).length)) autoStages(n);
-      if (old) { archiveCache(old, n); const m = mergeRecord(old, n); remapStageInputs(n.code,old.stages,m.stages); if (n.questions.length || (n.stages||[]).some(s=>(s.questions||[]).length)) remapAnswers(n.code, allStageQuestionsOf(old).map(x=>x.q).concat(old.questions || []), allStageQuestionsOf(m).map(x=>x.q).concat(m.questions || [])); DB.caches[n.code] = m; updated.push(n.code); }
+      if (old) {
+        archiveCache(old, n);
+        let m;
+        if (o.overwriteCaches) {
+          m = n;
+          m.name = m.name || old.name || m.code;
+          m.type = m.type || old.type || 'Other';
+          m.url = m.url || old.url || (/^GC[0-9A-Z]+$/.test(m.code) ? 'https://coord.info/' + m.code : '');
+          if (!(m.images || []).length && (old.images || []).length) m.images = old.images;
+        } else {
+          m = mergeRecord(old, n);
+        }
+        remapStageInputs(n.code, old.stages, m.stages);
+        if (n.questions.length || (n.stages || []).some(s => (s.questions || []).length)) remapAnswers(n.code, allStageQuestionsOf(old).map(x => x.q).concat(old.questions || []), allStageQuestionsOf(m).map(x => x.q).concat(m.questions || []));
+        DB.caches[n.code] = m; updated.push(n.code);
+      }
       else { n.name = n.name || n.code; n.type = n.type || 'Other'; n.url = n.url || (/^GC[0-9A-Z]+$/.test(n.code) ? 'https://coord.info/' + n.code : ''); DB.caches[n.code] = n; added.push(n.code); }
       touched.push(n.code);
     });
@@ -891,7 +906,7 @@ async function importSave(text, o) {
     }
     if (d && d.prog && typeof d.prog === 'object') Object.entries(d.prog).forEach(([c, p]) => {
       if (!Object.hasOwn(DB.caches, c)) return;
-      if (o.mode === 'replace' || !existingCodes.has(c)) {
+      if (o.mode === 'replace' || o.overwriteCaches || !existingCodes.has(c)) {
         DB.prog[c] = structuredClone(p);
         if (upgradedFrom.has(c)) remapStageInputs(c, upgradedFrom.get(c), DB.caches[c].stages);
       } else mergeProg(c, p);
@@ -3620,6 +3635,7 @@ function renderData() {
   <div class="panel" id="sec-import-panel"><details id="sec-import" ${PENDING_IMPORT ? 'open' : ''}><summary><h3 style="display:inline;margin:0">Import</h3></summary>
     <div style="margin-top:10px">
       <div class="seg"><label><input type="radio" name="impmode" value="merge" ${mode === 'merge' ? 'checked' : ''}> Add to existing save</label><label><input type="radio" name="impmode" value="replace" ${mode === 'replace' ? 'checked' : ''}> Replace everything</label></div>
+      <label class="chk" style="margin:6px 0"><input type="checkbox" id="impoverwrite" ${UI.importOverwrite ? 'checked' : ''}> Overwrite existing data for imported caches</label>
       <label class="slab">Where do imported caches go?<select id="impdest">
         <option value="file" ${dest === 'file' ? 'selected' : ''}>Keep the file’s lists (others stay unlisted)</option>
         <option value="solo" ${dest === 'solo' ? 'selected' : ''}>No list — leave them unlisted</option>
@@ -3907,7 +3923,7 @@ document.addEventListener('click', async e => {
     if (UI.importMode === 'replace' && ARMED !== 'imp') { showButtonConfirmation(el, () => { ARMED = 'imp'; el.textContent = 'Tap again to replace everything'; }, () => { if (ARMED === 'imp') ARMED = ''; if (el.isConnected) el.textContent = 'Import'; }, 4000); return; }
     dismissButtonConfirmation();
     el.disabled = true; try {
-    const r = await importSave(g('impbox').value, {mode: UI.importMode, dest: UI.importDest, newName: UI.importNew, newEmoji: UI.importEmoji});
+    const r = await importSave(g('impbox').value, {mode: UI.importMode, dest: UI.importDest, newName: UI.importNew, newEmoji: UI.importEmoji, overwriteCaches: !!UI.importOverwrite});
     if (UI.scope.k === 'trip' && !DB.trips.some(t => t.id === UI.scope.id)) UI.scope = {k: 'unstarted'};
     if (r.ok) render();
     const m = g('impmsg'); m.className = 'note ' + (r.ok ? 'okm' : 'err'); m.textContent = r.msg; return;
@@ -4035,6 +4051,7 @@ document.addEventListener('change', async e => {
   if (t.id === 'cartokey') { UI.cartoKey = t.value.trim(); save(); render(); return; }
   if (t.id === 'impdest') { UI.importDest = t.value; save(); const n = document.querySelector('.newlist'); if (n) n.hidden = t.value !== 'new'; return; }
   if (t.name === 'impmode') { UI.importMode = t.value; save(); return; }
+  if (t.id === 'impoverwrite') { UI.importOverwrite = !!t.checked; save(); return; }
   if (t.id === 'impfile' && t.files && t.files[0]) {
     try { document.getElementById('impbox').value=await readSaveFile(t.files[0]); const m=document.getElementById('impmsg');m.className='note';m.textContent='File loaded — import a text save first, then its image pack. Full JSON and gzip backups work too.'; }
     catch(err){const m=document.getElementById('impmsg');m.className='note err';m.textContent=err.message;}
