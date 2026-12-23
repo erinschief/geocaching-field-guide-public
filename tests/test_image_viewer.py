@@ -87,6 +87,11 @@ def main(browser, origin):
     page.locator('[data-act="vrot"]').click(); page.wait_for_function("!VW.busy"); page.wait_for_timeout(100)
     assert page.evaluate("C('GCONE').images.at(-1).rotation") == 90
     assert 'rotate(90deg)' in page.evaluate("document.getElementById('vwimg').style.transform")
+    assert page.evaluate("getComputedStyle(document.getElementById('vwrot')).touchAction") == 'manipulation'
+    # swiping back to previous image and forward again keeps rotated embedded image at 90deg (no spin)
+    drag(page, cx - 150, cy, cx + 150, cy); page.wait_for_function("VW.i === C('GCONE').images.length - 2")
+    drag(page, cx + 150, cy, cx - 150, cy); page.wait_for_function("VW.i === C('GCONE').images.length - 1")
+    assert 'rotate(90deg)' in page.evaluate("document.getElementById('vwimg').style.transform")
     # 2nd, 3rd, and 4th rotations advance monotonically to 360deg (never backwards to 0deg) while saving rotation=0
     for expected_deg in (180, 270, 360):
         page.locator('[data-act="vrot"]').click(); page.wait_for_function("!VW.busy"); page.wait_for_timeout(50)

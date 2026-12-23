@@ -296,12 +296,12 @@ details.menu[open]>summary{color:var(--text)}
 .thumb.add{border-style:dashed}
 .modal.vwm{background:#000}
 .vw{position:fixed;inset:0;display:flex;flex-direction:column;color:#fff;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
-.vwbar{display:flex;gap:10px;align-items:center;padding:10px 12px}.vwbar b{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.vwbar span{opacity:.7;font-size:13px}
-.vwbar .vwx{display:grid;place-items:center;width:44px;height:44px;margin:-6px -6px -6px 0;background:none;border:0;color:#fff;border-radius:50%;cursor:pointer}.vwbar .vwx:active{background:rgba(255,255,255,.18)}
+.vwbar{display:flex;gap:10px;align-items:center;padding:10px 12px;touch-action:manipulation}.vwbar b{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.vwbar span{opacity:.7;font-size:13px}
+.vwbar .vwx{display:grid;place-items:center;width:44px;height:44px;margin:-6px -6px -6px 0;background:none;border:0;color:#fff;border-radius:50%;cursor:pointer;touch-action:manipulation}.vwbar .vwx:active{background:rgba(255,255,255,.18)}
 .vwstage{flex:1;position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;background:#111}
 .vwstage img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform-origin:50% 50%;-webkit-user-drag:none;pointer-events:none;will-change:transform}
 .vwstage img[hidden]{display:none}.vwmsg{position:absolute;inset:0;display:grid;place-items:center;color:#fff;padding:20px;text-align:center}.vwmsg[hidden]{display:none}
-.vwtools{display:flex;justify-content:space-between;order:2;padding:8px 12px 12px}.vwtools button{display:grid;place-items:center;min-width:48px;min-height:48px}
+.vwtools{display:flex;justify-content:space-between;order:2;padding:8px 12px 12px;touch-action:manipulation}.vwtools button{display:grid;place-items:center;min-width:48px;min-height:48px;touch-action:manipulation}
 .vwtools button.danger[data-confirm],.vwtools button.danger[data-confirm]:hover,.mpop button.danger[data-confirm],.mpop button.danger[data-confirm]:hover{background:#6b130d;border-color:#4a0d09;color:#fff}
 .vwtools button{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);color:#fff;border-radius:10px;padding:9px 9px;font:inherit;font-size:14px;cursor:pointer;min-width:38px}
 .vwtools button:disabled{opacity:.35}
@@ -2157,13 +2157,17 @@ function vwZoomFrom(base, zoom, origin, dest = origin) {
   const st = document.getElementById('vwstage'), cx = st.clientWidth / 2, cy = st.clientHeight / 2, k = zoom / base.zoom;
   return vwConstrain({zoom, x: dest.x - cx - (origin.x - cx - base.x) * k, y: dest.y - cy - (origin.y - cy - base.y) * k});
 }
+function vwNbTransform(dir, x, nb) {
+  const nim = C(VW.code)?.images?.[VW.i + dir], rot = vwRot(nim);
+  const rf = vwRotFit(rot, nb?.naturalWidth || nim?.w || 0, nb?.naturalHeight || nim?.h || 0);
+  return `translate(${x}px,0)${rf !== 1 ? ` scale(${rf})` : ''}${rot ? ` rotate(${rot}deg)` : ''}`;
+}
 function vwNeighbor(dir, dx) {
   const nb = document.getElementById('vwnb'), st = document.getElementById('vwstage'), url = VW.nb[dir];
   if (!nb || !url) return false;
-  const nim = C(VW.code)?.images?.[VW.i + dir], rot = vwRot(nim);
   if (nb.dataset.src !== url) { nb.dataset.src = url; nb.src = url; }
   nb.hidden = false; nb.style.transition = 'none';
-  nb.style.transform = `translate(${dx + dir * (st.clientWidth + VWK.gap)}px,0)${rot ? ` rotate(${rot}deg)` : ''}`;
+  nb.style.transform = vwNbTransform(dir, dx + dir * (st.clientWidth + VWK.gap), nb);
   return true;
 }
 function vwHideNeighbor() { const nb = document.getElementById('vwnb'); if (nb) { nb.hidden = true; nb.style.transition = 'none'; } }
@@ -2172,7 +2176,7 @@ async function vwShow(i, handoff) {
   const seq = ++VW.seq, msg = document.getElementById('vwmsg');
   VW.i = i; VW.nw = VW.nh = 0; VW.rotAngle = vwRot(im); VW.nb = {};
   document.getElementById('vwcount').textContent = `${i + 1}/${c.images.length}`;
-  msg.hidden = true; img.hidden = false; img.alt = im.caption || im.name || '';
+  msg.hidden = true; img.hidden = false; img.style.transition = 'none'; img.alt = im.caption || im.name || '';
   const url = await imgURL(im);
   if (seq !== VW.seq || !img.isConnected) return;
   const fail = text => { img.hidden = true; msg.textContent = text; msg.hidden = false; vwHideNeighbor(); };
@@ -2230,8 +2234,10 @@ function bindViewer() {
     const t = VW.i + dir, W = st.clientWidth, img = document.getElementById('vwimg'), nb = document.getElementById('vwnb');
     if (vwReduced() || !nb || nb.hidden) { vwShow(t, true); return; }
     animating = true; const tr = 'transform .2s cubic-bezier(.22,.7,.3,1)';
+    const curRot = ((VW.rotAngle % 360) + 360) % 360, curRf = vwRotFit(curRot, VW.nw, VW.nh);
     img.style.transition = nb.style.transition = tr;
-    img.style.transform = `translate(${-dir * (W + VWK.gap)}px,0)`; nb.style.transform = 'translate(0,0)';
+    img.style.transform = `translate(${-dir * (W + VWK.gap)}px,0)${curRf !== 1 ? ` scale(${curRf})` : ''}${VW.rotAngle ? ` rotate(${VW.rotAngle}deg)` : ''}`;
+    nb.style.transform = vwNbTransform(dir, 0, nb);
     setTimeout(() => { animating = false; if (st.isConnected) vwShow(t, true); }, 210);
   }
   function dismiss() {
