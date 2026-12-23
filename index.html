@@ -2132,11 +2132,15 @@ function vwRotFit(rot, nw, nh) {
   const W = st.clientWidth, H = st.clientHeight, f = Math.min(W / nw, H / nh);
   return Math.min(W / (nh * f), H / (nw * f));
 }
+function vwTransform(x, y, zoom = 1) {
+  const rot = ((VW.rotAngle % 360) + 360) % 360, rf = vwRotFit(rot, VW.nw, VW.nh);
+  return `translate(${x}px,${y}px) scale(${zoom * rf})${VW.rotAngle ? ` rotate(${VW.rotAngle}deg)` : ''}`;
+}
 function vwApply(animate) {
   const img = document.getElementById('vwimg'); if (!img) return;
-  const p = VW.pose, rot = ((VW.rotAngle % 360) + 360) % 360, rf = vwRotFit(rot, VW.nw, VW.nh);
+  const p = VW.pose;
   img.style.transition = animate && !vwReduced() ? 'transform .2s cubic-bezier(.22,.7,.3,1)' : 'none';
-  img.style.transform = `translate(${p.x}px,${p.y}px) scale(${p.zoom * rf})${VW.rotAngle ? ` rotate(${VW.rotAngle}deg)` : ''}`;
+  img.style.transform = vwTransform(p.x, p.y, p.zoom);
 }
 function vwVisualSize(zoom) {
   const st = document.getElementById('vwstage'); if (!st || !VW.nw) return null;
@@ -2234,9 +2238,8 @@ function bindViewer() {
     const t = VW.i + dir, W = st.clientWidth, img = document.getElementById('vwimg'), nb = document.getElementById('vwnb');
     if (vwReduced() || !nb || nb.hidden) { vwShow(t, true); return; }
     animating = true; const tr = 'transform .2s cubic-bezier(.22,.7,.3,1)';
-    const curRot = ((VW.rotAngle % 360) + 360) % 360, curRf = vwRotFit(curRot, VW.nw, VW.nh);
     img.style.transition = nb.style.transition = tr;
-    img.style.transform = `translate(${-dir * (W + VWK.gap)}px,0)${curRf !== 1 ? ` scale(${curRf})` : ''}${VW.rotAngle ? ` rotate(${VW.rotAngle}deg)` : ''}`;
+    img.style.transform = vwTransform(-dir * (W + VWK.gap), 0, 1);
     nb.style.transform = vwNbTransform(dir, 0, nb);
     setTimeout(() => { animating = false; if (st.isConnected) vwShow(t, true); }, 210);
   }
@@ -2244,7 +2247,7 @@ function bindViewer() {
     const root = document.querySelector('.vw'), img = document.getElementById('vwimg');
     gesture = null;
     if (vwReduced() || !img) { closeViewer(); return; }
-    animating = true; img.style.transition = 'transform .2s ease, opacity .2s ease'; img.style.transform = `translate(0,${st.clientHeight}px)`; img.style.opacity = '0';
+    animating = true; img.style.transition = 'transform .2s ease, opacity .2s ease'; img.style.transform = vwTransform(VW.pose.x, st.clientHeight, 1); img.style.opacity = '0';
     root?.style.setProperty('opacity', '0'); root && (root.style.transition = 'opacity .2s');
     setTimeout(() => { animating = false; if (st.isConnected) closeViewer(); }, 210);
   }
