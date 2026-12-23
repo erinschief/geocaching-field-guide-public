@@ -3240,7 +3240,7 @@ CACHE DETAILS TO CONVERT (paste below this line)
 const GH_KEY = KEY + ':gh';
 let GH_BUSY = false;
 function ghConfig() {
-  const def = {repo: '', branch: 'main', path: 'geocache-field-save.json', token: '', lastSha: '', lastSync: '', mergeOnPull: false};
+  const def = {repo: '', branch: 'main', path: 'geocache-field-save.json', token: '', lastSha: '', lastSync: '', mergeOnPull: false, mediaIndex: {}};
   try { return Object.assign(def, JSON.parse(localStorage.getItem(GH_KEY) || 'null') || {}); } catch (_) { return def; }
 }
 function ghSaveConfig(cfg) { try { localStorage.setItem(GH_KEY, JSON.stringify(cfg)); return true; } catch (_) { return false; } }
@@ -3263,13 +3263,36 @@ function base64ToUtf8(b64) {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new TextDecoder().decode(bytes);
 }
+function base64ToBlob(b64, type) {
+  const bin = atob(String(b64).replace(/\s+/g, '')), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], {type: type || 'image/jpeg'});
+}
+async function blobToBase64(blob) {
+  const url = await blobToDataURL(blob);
+  const idx = url.indexOf(',');
+  return idx >= 0 ? url.slice(idx + 1) : url;
+}
+function mimeExt(type) {
+  if (/png/i.test(type || '')) return 'png';
+  if (/webp/i.test(type || '')) return 'webp';
+  if (/gif/i.test(type || '')) return 'gif';
+  return 'jpg';
+}
+function ghRepoBase(cfg) {
+  const [owner, repo] = cfg.repo.trim().split('/');
+  return `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+}
+function ghMediaDir(cfg) {
+  const clean = cfg.path.trim().replace(/^\/+/, ''), slash = clean.lastIndexOf('/');
+  return slash >= 0 ? clean.slice(0, slash) + '/media' : 'media';
+}
 function ghHeaders(token) {
   return {'Authorization': 'Bearer ' + token.trim(), 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'};
 }
-function ghContentURL(cfg, withRef) {
-  const [owner, repo] = cfg.repo.trim().split('/');
-  const encodedPath = cfg.path.trim().replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
-  return `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}${withRef ? '?ref=' + encodeURIComponent(cfg.branch.trim()) : ''}`;
+function ghContentURL(cfg, withRef, customPath) {
+  const path = (customPath || cfg.path).trim().replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+  return `${ghRepoBase(cfg)}/contents/${path}${withRef ? '?ref=' + encodeURIComponent(cfg.branch.trim()) : ''}`;
 }
 function ghSetStatus(msg, cls = 'note') {
   for (const id of ['gh-status', 'dgh-status']) {
@@ -3284,6 +3307,23 @@ async function ghFetchMeta(cfg) {
   const data = await res.json();
   return {exists: true, sha: data.sha || '', content: data.content || '', encoding: data.encoding || '', size: data.size || 0};
 }
+async function ghFetchMediaDir(cfg) {
+  const map = new Map();
+  try {
+    const res = await fetch(ghContentURL(cfg, true, ghMediaDir(cfg)), {headers: ghHeaders(cfg.token)});
+    if (res.status === 404 || !res.ok) return map;
+    const list = await res.json();
+    if (Array.isArray(list)) for (const item of list) if (item && item.path && item.sha) map.set(item.path, {sha: item.sha, size: item.size || 0});
+  } catch (_) {}
+  return map;
+}
+async function ghPool(items, concurrency, fn) {
+  let next = 0;
+  const workers = Array.from({length: Math.min(concurrency, items.length)}, async () => {
+    while (next < items.length) { const idx = next++; await fn(items[idx], idx); }
+  });
+  await Promise.all(workers);
+}
 async function ghPull() {
   if (GH_BUSY) return;
   const cfg = ghConfig(), bad = ghValidate(cfg);
@@ -3294,21 +3334,63 @@ async function ghPull() {
     if (!meta.exists) { ghSetStatus('No save file found at that path yet. Push once to create it.', 'note warn'); return; }
     let b64 = meta.content;
     if (!b64 && meta.sha) {
-      const [owner, repo] = cfg.repo.trim().split('/');
-      const blobRes = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(meta.sha)}`, {headers: ghHeaders(cfg.token)});
+      const blobRes = await fetch(`${ghRepoBase(cfg)}/git/blobs/${encodeURIComponent(meta.sha)}`, {headers: ghHeaders(cfg.token)});
       if (!blobRes.ok) throw Error('Could not download large save blob (HTTP ' + blobRes.status + ')');
       const blobData = await blobRes.json();
       b64 = blobData.content || '';
     }
     if (!b64) throw Error('Remote file was empty.');
     const text = base64ToUtf8(b64);
+    let parsed = null; try { parsed = safeJSONParse(text); } catch (_) {}
+    const syncMedia = (parsed && parsed.sync_media && typeof parsed.sync_media === 'object') ? parsed.sync_media : {};
+    // Capture local image modified timestamps before importSave so we only download missing or changed photos.
+    const localMod = new Map();
+    for (const c of Object.values(DB.caches || {})) for (const im of c.images || []) localMod.set(im.id, {modified: im.modified || '', bytes: im.bytes || 0});
     const pullMode = cfg.mergeOnPull ? 'merge' : 'replace';
     const r = await importSave(text, {mode: pullMode, dest: 'file'});
     if (!r.ok) { ghSetStatus('Pull failed: ' + r.msg, 'note warn'); return; }
-    cfg.lastSha = meta.sha; cfg.lastSync = new Date().toISOString(); ghSaveConfig(cfg);
+    const mediaEntries = Object.entries(syncMedia);
+    const toDownload = [];
+    let skipped = 0;
+    for (const [id, info] of mediaEntries) {
+      if (!info || (!info.sha && !info.path)) continue;
+      const existingBlob = await imgGetStored(id);
+      const prev = localMod.get(id) || cfg.mediaIndex?.[id];
+      const sameMod = !info.modified || prev?.modified === info.modified;
+      const sameSize = !info.bytes || existingBlob?.size === info.bytes;
+      if (existingBlob && sameMod && sameSize) { skipped++; continue; }
+      toDownload.push([id, info]);
+    }
+    let downloaded = 0, failed = 0;
+    if (toDownload.length) {
+      ghSetStatus(`Downloading ${toDownload.length} new/updated photo${toDownload.length === 1 ? '' : 's'}…`);
+      await ghPool(toDownload, 4, async ([id, info]) => {
+        try {
+          let imgB64 = '';
+          if (info.sha) {
+            const br = await fetch(`${ghRepoBase(cfg)}/git/blobs/${encodeURIComponent(info.sha)}`, {headers: ghHeaders(cfg.token)});
+            if (br.ok) imgB64 = (await br.json()).content || '';
+          }
+          if (!imgB64 && info.path) {
+            const cr = await fetch(ghContentURL(cfg, true, info.path), {headers: ghHeaders(cfg.token)});
+            if (cr.ok) imgB64 = (await cr.json()).content || '';
+          }
+          if (!imgB64) { failed++; return; }
+          await imgPut(id, base64ToBlob(imgB64, info.type || 'image/jpeg'));
+          EMBEDDED_PENDING.delete(id);
+          downloaded++;
+          ghSetStatus(`Downloaded ${downloaded}/${toDownload.length} photo${toDownload.length === 1 ? '' : 's'}…`);
+        } catch (_) { failed++; }
+      });
+    }
+    cfg.lastSha = meta.sha; cfg.lastSync = new Date().toISOString();
+    if (mediaEntries.length) cfg.mediaIndex = syncMedia;
+    ghSaveConfig(cfg);
     render();
     const pending = (DB.conflicts || []).filter(c => !c.resolved).length;
-    ghSetStatus(`Pulled (${pullMode === 'replace' ? 'replaced local' : 'merged'}, ${meta.sha.slice(0, 7)}): ${r.msg}` + (pending ? ` · ${pending} conflict(s) to review below.` : ''), 'note okm');
+    const kb = (new TextEncoder().encode(text).length / 1024).toFixed(0);
+    const photoNote = mediaEntries.length ? ` · ${downloaded} photo${downloaded === 1 ? '' : 's'} downloaded, ${skipped} already on device${failed ? `, ${failed} failed` : ''}` : '';
+    ghSetStatus(`Pulled (${pullMode === 'replace' ? 'replaced local' : 'merged'}, ${kb} KB${photoNote}, ${meta.sha.slice(0, 7)})` + (pending ? ` · ${pending} conflict(s) to review below.` : ''), 'note okm');
   } catch (e) {
     ghSetStatus('Pull failed: ' + e.message, 'note warn');
   } finally { GH_BUSY = false; }
@@ -3317,40 +3399,132 @@ async function ghPush() {
   if (GH_BUSY) return;
   const cfg = ghConfig(), bad = ghValidate(cfg);
   if (bad) { ghSetStatus(bad, 'note warn'); return; }
-  GH_BUSY = true; ghSetStatus('Preparing full save (with images)…');
+  GH_BUSY = true; ghSetStatus('Checking remote save…');
   try {
-    const out = await buildSaveFull('all', true);
-    const json = JSON.stringify(out, null, 2);
-    if (cfg.token.trim() && json.includes(cfg.token.trim())) throw Error('Refusing to push: token detected in payload.');
-    const bytes = new TextEncoder().encode(json).length, mb = bytes / (1024 * 1024);
-    if (mb > 95) { ghSetStatus(`Save is ${mb.toFixed(1)} MB, which exceeds GitHub’s 100 MB file limit. Remove unused images or use portable exports.`, 'note warn'); return; }
-    if (mb > 50) toast(`Heads up: save is ${mb.toFixed(1)} MB (GitHub limit is 100 MB).`);
-    ghSetStatus(`Checking remote save (${mb.toFixed(2)} MB)…`);
     const meta = await ghFetchMeta(cfg);
     if (meta.exists && (!cfg.lastSha || meta.sha !== cfg.lastSha)) {
       ghSetStatus(cfg.lastSha
-        ? 'Remote save changed since your last pull/push. Pull from GitHub first to merge changes before pushing.'
+        ? 'Remote save changed since your last pull/push. Pull from GitHub first before pushing.'
         : 'A save file already exists in this repository. Pull from GitHub first so you do not overwrite it.', 'note warn');
       return;
     }
-    ghSetStatus(`Pushing ${mb.toFixed(2)} MB to GitHub…`);
-    const body = {
-      message: 'Update geocache field save (' + new Date().toISOString() + ')',
-      content: utf8ToBase64(json),
-      branch: cfg.branch.trim(),
-      ...(meta.exists && meta.sha ? {sha: meta.sha} : {})
-    };
-    const res = await fetch(ghContentURL(cfg, false), {
-      method: 'PUT',
-      headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
-      body: JSON.stringify(body)
-    });
-    if (!res.ok) { const err = await res.json().catch(() => ({})); throw Error(err.message || ('GitHub returned HTTP ' + res.status)); }
-    const data = await res.json();
-    cfg.lastSha = data.content?.sha || ''; cfg.lastSync = new Date().toISOString(); ghSaveConfig(cfg);
-    UI.lastExport = Date.now(); save();
-    render();
-    ghSetStatus(`Pushed ${mb.toFixed(2)} MB (${cfg.lastSha.slice(0, 7)}) at ${new Date(cfg.lastSync).toLocaleTimeString()}.`, 'note okm');
+    // Build lightweight text save (~500 KB) and upload only new/changed images under media/.
+    const out = buildTextSave('all');
+    const refs = imageReferences(out);
+    const mediaDir = ghMediaDir(cfg);
+    const remoteMedia = await ghFetchMediaDir(cfg);
+    const prevIndex = cfg.mediaIndex || {};
+    const syncMedia = {}, toUpload = [];
+    let unchanged = 0;
+    for (const [id, group] of refs) {
+      const blob = await imgGet(id);
+      if (!blob) continue;
+      const im = group[0].im, modified = im.modified || '', bytes = blob.size, type = blob.type || 'image/jpeg';
+      const path = `${mediaDir}/${id}.${mimeExt(type)}`;
+      const rem = remoteMedia.get(path), prev = prevIndex[id];
+      const sameMod = !modified || prev?.modified === modified;
+      const sameSize = rem && (rem.size === bytes || prev?.bytes === bytes);
+      if (rem && sameMod && sameSize) {
+        syncMedia[id] = {path, sha: rem.sha, type, bytes, modified};
+        unchanged++;
+      } else {
+        toUpload.push({id, path, blob, type, bytes, modified});
+      }
+    }
+    const savePath = cfg.path.trim().replace(/^\/+/, '');
+    const commitMsg = 'Update geocache field save (' + new Date().toISOString() + ')';
+    let newSaveSha = '';
+    const refRes = toUpload.length ? await fetch(`${ghRepoBase(cfg)}/git/ref/heads/${encodeURIComponent(cfg.branch.trim())}`, {headers: ghHeaders(cfg.token)}) : null;
+    if (toUpload.length && refRes && refRes.ok) {
+      // Atomic single commit via Git Data API: upload only new/changed image blobs + lightweight text save.
+      const headCommitSha = (await refRes.json()).object?.sha;
+      const commitRes = await fetch(`${ghRepoBase(cfg)}/git/commits/${encodeURIComponent(headCommitSha)}`, {headers: ghHeaders(cfg.token)});
+      if (!commitRes.ok) throw Error('Could not read branch head commit (HTTP ' + commitRes.status + ')');
+      const baseTreeSha = (await commitRes.json()).tree?.sha;
+      const treeEntries = [];
+      let uploaded = 0;
+      ghSetStatus(`Uploading ${toUpload.length} new/updated photo${toUpload.length === 1 ? '' : 's'}…`);
+      await ghPool(toUpload, 4, async item => {
+        const b64 = await blobToBase64(item.blob);
+        const br = await fetch(`${ghRepoBase(cfg)}/git/blobs`, {
+          method: 'POST',
+          headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
+          body: JSON.stringify({content: b64, encoding: 'base64'})
+        });
+        if (!br.ok) { const err = await br.json().catch(() => ({})); throw Error(err.message || ('Image upload failed (HTTP ' + br.status + ')')); }
+        const blobSha = (await br.json()).sha;
+        syncMedia[item.id] = {path: item.path, sha: blobSha, type: item.type, bytes: item.bytes, modified: item.modified};
+        treeEntries.push({path: item.path, mode: '100644', type: 'blob', sha: blobSha});
+        uploaded++;
+        ghSetStatus(`Uploaded ${uploaded}/${toUpload.length} photo${toUpload.length === 1 ? '' : 's'}…`);
+      });
+      out.sync_media = syncMedia;
+      const json = JSON.stringify(out, null, 2);
+      if (cfg.token.trim() && json.includes(cfg.token.trim())) throw Error('Refusing to push: token detected in payload.');
+      const saveBlobRes = await fetch(`${ghRepoBase(cfg)}/git/blobs`, {
+        method: 'POST',
+        headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
+        body: JSON.stringify({content: utf8ToBase64(json), encoding: 'base64'})
+      });
+      if (!saveBlobRes.ok) throw Error('Could not upload save JSON (HTTP ' + saveBlobRes.status + ')');
+      newSaveSha = (await saveBlobRes.json()).sha;
+      treeEntries.push({path: savePath, mode: '100644', type: 'blob', sha: newSaveSha});
+      const treeRes = await fetch(`${ghRepoBase(cfg)}/git/trees`, {
+        method: 'POST',
+        headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
+        body: JSON.stringify({base_tree: baseTreeSha, tree: treeEntries})
+      });
+      if (!treeRes.ok) throw Error('Could not build commit tree (HTTP ' + treeRes.status + ')');
+      const newTreeSha = (await treeRes.json()).sha;
+      const newCommitRes = await fetch(`${ghRepoBase(cfg)}/git/commits`, {
+        method: 'POST',
+        headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
+        body: JSON.stringify({message: commitMsg, tree: newTreeSha, parents: [headCommitSha]})
+      });
+      if (!newCommitRes.ok) throw Error('Could not create commit (HTTP ' + newCommitRes.status + ')');
+      const newCommitSha = (await newCommitRes.json()).sha;
+      const patchRes = await fetch(`${ghRepoBase(cfg)}/git/refs/heads/${encodeURIComponent(cfg.branch.trim())}`, {
+        method: 'PATCH',
+        headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
+        body: JSON.stringify({sha: newCommitSha})
+      });
+      if (!patchRes.ok) throw Error('Could not update branch ref (HTTP ' + patchRes.status + ')');
+      const kb = (new TextEncoder().encode(json).length / 1024).toFixed(0);
+      cfg.lastSha = newSaveSha; cfg.mediaIndex = syncMedia; cfg.lastSync = new Date().toISOString(); ghSaveConfig(cfg);
+      UI.lastExport = Date.now(); save(); render();
+      ghSetStatus(`Pushed ${kb} KB + ${toUpload.length} new/updated photo${toUpload.length === 1 ? '' : 's'} (${unchanged} unchanged) · ${newSaveSha.slice(0, 7)}`, 'note okm');
+    } else {
+      // Fast path (0 new/changed photos) or brand-new empty repo: upload only lightweight text save (plus any media via Contents API if repo had no branch yet).
+      for (const item of toUpload) {
+        const b64 = await blobToBase64(item.blob);
+        const existing = remoteMedia.get(item.path);
+        const putImg = await fetch(ghContentURL(cfg, false, item.path), {
+          method: 'PUT',
+          headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
+          body: JSON.stringify({message: 'Add image ' + item.id, content: b64, branch: cfg.branch.trim(), ...(existing?.sha ? {sha: existing.sha} : {})})
+        });
+        if (!putImg.ok) throw Error('Image upload failed (HTTP ' + putImg.status + ')');
+        const imgSha = (await putImg.json()).content?.sha || '';
+        syncMedia[item.id] = {path: item.path, sha: imgSha, type: item.type, bytes: item.bytes, modified: item.modified};
+      }
+      out.sync_media = syncMedia;
+      const json = JSON.stringify(out, null, 2);
+      if (cfg.token.trim() && json.includes(cfg.token.trim())) throw Error('Refusing to push: token detected in payload.');
+      const kb = (new TextEncoder().encode(json).length / 1024).toFixed(0);
+      ghSetStatus(`Pushing ${kb} KB to GitHub…`);
+      const body = {message: commitMsg, content: utf8ToBase64(json), branch: cfg.branch.trim(), ...(meta.exists && meta.sha ? {sha: meta.sha} : {})};
+      const res = await fetch(ghContentURL(cfg, false), {
+        method: 'PUT',
+        headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw Error(err.message || ('GitHub returned HTTP ' + res.status)); }
+      const data = await res.json();
+      newSaveSha = data.content?.sha || '';
+      cfg.lastSha = newSaveSha; cfg.mediaIndex = syncMedia; cfg.lastSync = new Date().toISOString(); ghSaveConfig(cfg);
+      UI.lastExport = Date.now(); save(); render();
+      ghSetStatus(`Pushed ${kb} KB (${toUpload.length} new photo${toUpload.length === 1 ? '' : 's'}, ${unchanged} unchanged) · ${newSaveSha.slice(0, 7)}`, 'note okm');
+    }
   } catch (e) {
     ghSetStatus('Push failed: ' + e.message, 'note warn');
   } finally { GH_BUSY = false; }
@@ -3844,7 +4018,7 @@ document.addEventListener('change', async e => {
 const EMBEDDED_PENDING = new Map();
 const jsonEqual = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 function preserveEnvelope(d, mode) {
-  const known = new Set(['caches','cache','trips','prog','settings','format','version','exported','recovery','conflicts','image_payloads','media_archive','portability']);
+  const known = new Set(['caches','cache','trips','prog','settings','format','version','exported','recovery','conflicts','image_payloads','media_archive','portability','external_media','sync_media']);
   DB.envelope = DB.envelope || {};
   if (d && !Array.isArray(d)) Object.entries(d).forEach(([k,v]) => { if (!known.has(k)) DB.envelope[k] = v; });
   DB.recovery = DB.recovery || {};
