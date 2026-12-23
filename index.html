@@ -560,7 +560,8 @@ function openMetroMap(){
 }
 function initMetroMap(){
  const viewport=document.querySelector('.metro-viewport'),art=viewport.querySelector('.metro-map-art');
- const v={scale:1,fit:1,x:0,y:0,points:new Map(),moved:false,base:null,lastTap:0};
+ const v={scale:1,fit:1,x:0,y:0,points:new Map(),moved:false,base:null,lastTap:null,raf:0};
+ const cancelAnim=()=>{if(v.raf){cancelAnimationFrame(v.raf);v.raf=0;}};
  const position=e=>{const r=viewport.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
  function draw(){
   const w=1080*v.scale,h=1312*v.scale,W=viewport.clientWidth,H=viewport.clientHeight;
@@ -570,21 +571,35 @@ function initMetroMap(){
  }
  function fit(){v.fit=Math.max(.05,Math.min((viewport.clientWidth-24)/1080,(viewport.clientHeight-24)/1312));v.scale=v.fit;v.x=v.y=0;draw();}
  function restore(camera){v.fit=Math.max(.05,Math.min((viewport.clientWidth-24)/1080,(viewport.clientHeight-24)/1312));v.scale=v.fit*Math.max(1,Math.min(10,camera.zoom));v.x=viewport.clientWidth/2-camera.cx*v.scale;v.y=viewport.clientHeight/2-camera.cy*v.scale;draw();}
- function zoom(scale,x,y){const next=Math.max(v.fit,Math.min(v.fit*10,scale)),f=next/v.scale;v.x=x-(x-v.x)*f;v.y=y-(y-v.y)*f;v.scale=next;draw();}
+ function clampPos(scale,x,y){const w=1080*scale,h=1312*scale,W=viewport.clientWidth,H=viewport.clientHeight;return {x:w<W?(W-w)/2:Math.min(12,Math.max(W-w-12,x)),y:h<H?(H-h)/2:Math.min(12,Math.max(H-h-12,y))};}
+ function animateTo(targetScale,targetX,targetY){
+  cancelAnim();
+  const s0=v.scale,x0=v.x,y0=v.y,c1=clampPos(targetScale,targetX,targetY);
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){v.scale=targetScale;v.x=c1.x;v.y=c1.y;draw();return;}
+  const start=performance.now(),dur=220;
+  const step=now=>{if(!viewport.isConnected){v.raf=0;return;}const t=Math.min(1,(now-start)/dur),e=1-(1-t)**3;v.scale=s0+(targetScale-s0)*e;v.x=x0+(c1.x-x0)*e;v.y=y0+(c1.y-y0)*e;draw();if(t<1)v.raf=requestAnimationFrame(step);else v.raf=0;};
+  v.raf=requestAnimationFrame(step);
+ }
+ function toggleDoubleTapZoom(pt){
+  if(v.scale>v.fit*1.05){animateTo(v.fit,0,0);return;}
+  const next=Math.min(v.fit*10,v.fit*2.75),f=next/v.scale;
+  animateTo(next,pt.x-(pt.x-v.x)*f,pt.y-(pt.y-v.y)*f);
+ }
+ function zoom(scale,x,y){cancelAnim();const next=Math.max(v.fit,Math.min(v.fit*10,scale)),f=next/v.scale;v.x=x-(x-v.x)*f;v.y=y-(y-v.y)*f;v.scale=next;draw();}
  function baseline(){const pts=[...v.points.values()];if(pts.length>=2){const [a,b]=pts;v.base={distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),mid:{x:(a.x+b.x)/2,y:(a.y+b.y)/2},x:v.x,y:v.y,scale:v.scale};}else v.base=null;}
  viewport.addEventListener('wheel',e=>{e.preventDefault();const pt=position(e),dy=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?viewport.clientHeight:1);zoom(v.scale*Math.exp(-dy*.002),pt.x,pt.y);},{passive:false});
- viewport.addEventListener('pointerdown',e=>{if(e.button!==0&&e.pointerType==='mouse')return;if(!v.points.size)v.moved=false;v.points.set(e.pointerId,position(e));baseline();if(!e.target.closest('input,label'))viewport.setPointerCapture(e.pointerId);});
+ viewport.addEventListener('pointerdown',e=>{if(e.button!==0&&e.pointerType==='mouse')return;cancelAnim();if(!v.points.size)v.moved=false;v.points.set(e.pointerId,position(e));baseline();if(!e.target.closest('input,label'))viewport.setPointerCapture(e.pointerId);});
  viewport.addEventListener('pointermove',e=>{
   if(!v.points.has(e.pointerId))return;const prev=v.points.get(e.pointerId),pt=position(e);v.points.set(e.pointerId,pt);
   if(v.points.size>=2&&v.base){const [a,b]=[...v.points.values()],mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2},scale=Math.max(v.fit,Math.min(v.fit*10,v.base.scale*Math.hypot(a.x-b.x,a.y-b.y)/v.base.distance)),f=scale/v.base.scale;v.x=mid.x-(v.base.mid.x-v.base.x)*f;v.y=mid.y-(v.base.mid.y-v.base.y)*f;v.scale=scale;v.moved=true;draw();}
   else if(Math.hypot(pt.x-prev.x,pt.y-prev.y)>2 || v.moved){v.x+=pt.x-prev.x;v.y+=pt.y-prev.y;v.moved=true;draw();}
  });
  const up=e=>{v.points.delete(e.pointerId);baseline();};viewport.addEventListener('pointerup',up);viewport.addEventListener('pointercancel',up);viewport.addEventListener('lostpointercapture',up);
- viewport.addEventListener('click',e=>{if(v.moved){e.preventDefault();e.stopImmediatePropagation();return;}if(e.target.closest('label,input'))return;const now=performance.now();if(now-v.lastTap<300)fit();v.lastTap=now;},true);
- viewport.addEventListener('dblclick',e=>{if(!e.target.closest('label,input')){e.preventDefault();fit();}});
+ viewport.addEventListener('click',e=>{if(v.moved){e.preventDefault();e.stopImmediatePropagation();return;}if(e.target.closest('label,input'))return;const now=performance.now(),pt=position(e),lt=v.lastTap;if(lt&&now-lt.t<300&&Math.hypot(pt.x-lt.x,pt.y-lt.y)<=40){v.lastTap=null;toggleDoubleTapZoom(pt);}else v.lastTap={t:now,x:pt.x,y:pt.y};},true);
+ viewport.addEventListener('dblclick',e=>{if(!e.target.closest('label,input'))e.preventDefault();});
  viewport.addEventListener('keydown',e=>{if(e.target!==viewport)return;if(['+','=','-','0','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();if(e.key==='0')fit();else if(['+','=','-'].includes(e.key))zoom(v.scale*(e.key==='-'?.8:1.25),viewport.clientWidth/2,viewport.clientHeight/2);else{v.x+=e.key==='ArrowLeft'?40:e.key==='ArrowRight'?-40:0;v.y+=e.key==='ArrowUp'?40:e.key==='ArrowDown'?-40:0;draw();}}});
  const restoreOrFit=()=>{if(METRO_CAMERA)restore(METRO_CAMERA);else fit();};
- const ro=new ResizeObserver(restoreOrFit);ro.observe(viewport);restoreOrFit();METRO_VIEW={state:v,fit,destroy:()=>ro.disconnect()};
+ const ro=new ResizeObserver(restoreOrFit);ro.observe(viewport);restoreOrFit();METRO_VIEW={state:v,fit,destroy:()=>{cancelAnim();ro.disconnect();}};
 }
 function metroStagesHTML(code){
  return `<div class="qh">Station photos (${metroCount()}/16)</div><p class="note">One photo per station. Completed stations appear first in the order you complete them; remaining stations follow the cache listing.</p>${metroStationOrder().map(i=>{

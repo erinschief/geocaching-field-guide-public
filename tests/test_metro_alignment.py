@@ -64,6 +64,24 @@ def run(browser, origin, mobile):
     page.wait_for_timeout(100)
     verify(page)
     assert not errors,errors
+    # Double-tap zooms in from fit, and a second double-tap resets back to fit
+    page.evaluate('METRO_VIEW.fit()')
+    vb = page.locator('.metro-viewport').bounding_box()
+    tx, ty = vb['x'] + vb['width'] * 0.15, vb['y'] + vb['height'] * 0.15
+    if mobile:
+        page.touchscreen.tap(tx, ty); page.wait_for_timeout(60); page.touchscreen.tap(tx, ty)
+    else:
+        page.mouse.dblclick(tx, ty)
+    page.wait_for_timeout(320)
+    z_in = page.evaluate('METRO_VIEW.state.scale / METRO_VIEW.state.fit')
+    assert abs(z_in - 2.75) < 0.05, ('expected zoomed in ~2.75x', mobile, z_in)
+    if mobile:
+        page.touchscreen.tap(tx, ty); page.wait_for_timeout(60); page.touchscreen.tap(tx, ty)
+    else:
+        page.mouse.dblclick(tx, ty)
+    page.wait_for_timeout(320)
+    z_out = page.evaluate('METRO_VIEW.state.scale / METRO_VIEW.state.fit')
+    assert abs(z_out - 1.0) < 0.05, ('expected reset to fit 1x', mobile, z_out)
     context.close()
 
 
