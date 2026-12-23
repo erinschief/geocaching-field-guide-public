@@ -2959,6 +2959,7 @@ function renderCardHTML(code, i) {
           ${multi ? `<button data-act="edit-stages" data-code="${code}">Edit stages</button>` : ''}
           <label class="mbtn">Add image<input type="file" accept="image/*" multiple hidden data-attach="${code}"></label>
           <button data-act="addq" data-code="${code}">Add question</button>
+          <button data-act="export-cache" data-code="${code}">View / export JSON</button>
           <button class="danger" data-act="remove-cache" data-code="${code}">Remove from library</button></div></details></div></div>
     <div class="cwrap"><div class="cinner">
       ${fillHTML(c)}${UI.scope.k !== 'trip' || UI.fieldCache ? `<div class="note" data-distance="${code}">${esc(distanceText(code))}</div>` : ''}${photoBadge(c)}
@@ -3723,6 +3724,33 @@ function detailsModal(code) {
     <label>Photo<select id="ed-photo">${['none', 'optional', 'required'].map(v => `<option ${v === (c.photo || {}).status ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     <div class="btns" style="margin-top:12px"><button class="btn pri" data-act="savedetails" data-code="${code}">Save</button><button class="btn" data-act="closemodal">Cancel</button></div>`);
 }
+function buildSingleCacheExport(code) {
+  const c = C(code); if (!c) return null;
+  const clean = structuredClone(c);
+  if (Array.isArray(clean.images)) clean.images = clean.images.map(im => { const copy = {...im}; if (typeof copy.data === 'string' && copy.data.startsWith('data:image/')) delete copy.data; return copy; });
+  return {
+    format: 'geocache-field-save',
+    version: 3,
+    exported: new Date().toISOString(),
+    schema: SAVE_SCHEMA,
+    model_processing_guide: MODEL_PROCESSING_GUIDE,
+    caches: [clean],
+    prog: DB.prog[code] ? {[code]: structuredClone(DB.prog[code])} : {}
+  };
+}
+function exportCacheModal(code) {
+  const out = buildSingleCacheExport(code); if (!out) return;
+  const json = JSON.stringify(out, null, 2);
+  openModal(`<h2>View / export cache JSON</h2>
+    <p class="note" style="margin-top:0">Inspect <b>${esc(code)}</b>’s current save data (text only, no API keys or image blobs). Paste into an AI model to refine stages, formulas, <code>ops</code> math, or questions, then import the result in <b>Settings → Import</b> (<b>Add to existing save</b>) to update just this cache.</p>
+    <div class="btns" style="margin-bottom:10px">
+      <button class="btn pri" data-act="cache-copy-ai" data-code="${esc(code)}">Copy with AI prompt</button>
+      <button class="btn" data-act="cache-copy-json" data-code="${esc(code)}">Copy JSON</button>
+      <button class="btn" data-act="cache-dl-json" data-code="${esc(code)}">Download .json</button>
+      <button class="btn" data-act="closemodal">Close</button>
+    </div>
+    <pre class="prev" id="cache-export-json" style="max-height:52vh;overflow:auto">${esc(json)}</pre>`);
+}
 function stagesModal(code) {
   openModal(`<h2>Edit stages</h2><div class="btns" style="margin-bottom:8px"><button class="btn sm" data-act="suggest" data-code="${code}">Suggest from description</button></div><p class="note" style="margin-top:0">One block per stage. <code># Title</code>, <code>note:</code>, <code>in: Label | ABCD</code> (add <code>| date</code> for M DD YYYY; add a line <code>calc: ×2, +3</code> under it to apply math to the number entered first), <code>N:</code> and <code>W:</code> formulas (letters and <code>(A-B)</code> groups; coordinates like <code>38.52.957</code>) or <code>coords: N 38° 52.957 W 076° 58.664</code> for a fixed location.</p>
     <textarea id="stext" rows="14" class="dtext" style="white-space:pre">${esc(stagesToText(C(code).stages))}</textarea>
@@ -3835,6 +3863,10 @@ document.addEventListener('click', async e => {
     closeModal();save();render();tripUndo(t,before,'Added to '+t.name); return;
   }
   if (act === 'savestages') { const c = C(code); const previous=c.stages; try { c.stages = textToStages(g('stext').value, previous); } catch(err) { toast(err.message); return; } remapStageInputs(code,previous,c.stages); c.auto_stages = false; closeModal(); save(); rerenderCard(code); return; }
+  if (act === 'export-cache') { el.closest('details.menu')?.removeAttribute('open'); exportCacheModal(code); return; }
+  if (act === 'cache-copy-json') { const out = buildSingleCacheExport(code); if (out) copyText(JSON.stringify(out, null, 2)); return; }
+  if (act === 'cache-copy-ai') { const out = buildSingleCacheExport(code); if (out) copyText(AI_PROMPT + '\n' + JSON.stringify(out, null, 2)); return; }
+  if (act === 'cache-dl-json') { const out = buildSingleCacheExport(code); if (out) { downloadJSON(JSON.stringify(out, null, 2), `${code.toLowerCase()}-field-save.json`); toast(`Downloaded ${code.toLowerCase()}-field-save.json`); } return; }
   if (act === 'remove-cache') {
     const key = 'remove-cache:' + code;
     if (ARMED !== key || el.dataset.confirm !== '1') {
