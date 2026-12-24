@@ -1,10 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <title>Geocache Field Guide</title>
-  <rect width="512" height="512" fill="#eef3ee"/>
-  <g fill="none" stroke="#0e8a4e" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M96 176 192 144 320 176 416 144V380L320 412 192 380 96 412Z"/>
-    <path d="M192 144V380M320 176V412"/>
-    <path d="M256 340C256 340 196 272 196 222a60 60 0 0 1 120 0C316 272 256 340 256 340Z" fill="#eef3ee"/>
-    <circle cx="256" cy="222" r="20"/>
+  <style>
+    .art { stroke: #0e8a4e; }
+    @media (prefers-color-scheme: dark) { .art { stroke: #45c98a; } }
+  </style>
+  <defs>
+    <!-- Knock out map strokes behind the pin so the background stays uniformly transparent in Light & Dark Mode -->
+    <mask id="pin-cutout" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="#fff"/>
+      <path d="M256 282C256 282 198 214 198 158a58 58 0 0 1 116 0C314 214 256 282 256 282Z" fill="#000" stroke="#000" stroke-width="26" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <g class="art" fill="none" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Folded map centered exactly at (256, 256): x in [97, 415], y in [130, 382] -->
+    <g mask="url(#pin-cutout)">
+      <path d="M97 158 203 130 309 158 415 130V354L309 382 203 354 97 382Z"/>
+      <path d="M203 130V354M309 158V382"/>
+    </g>
+    <!-- Pin raised so its top (y=100) sits cleanly above the map's top peaks (y=130) -->
+    <path d="M256 282C256 282 198 214 198 158a58 58 0 0 1 116 0C314 214 256 282 256 282Z"/>
+    <circle cx="256" cy="158" r="20"/>
   </g>
 </svg>
