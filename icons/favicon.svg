@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Geocache Field Guide</title>
+  <defs>
+    <mask id="pin-cutout" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect x="0" y="0" width="512" height="512" fill="#fff"/>
+      <path d="M256 282C256 282 198 214 198 158a58 58 0 0 1 116 0C314 214 256 282 256 282Z" fill="#000" stroke="#000" stroke-width="50" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#0e8a4e"/>
+  <g stroke="#ffffff" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g mask="url(#pin-cutout)">
+      <g stroke-width="8" opacity="0.45">
+        <path d="M97 233 203 205 309 233 415 205"/>
+        <path d="M97 307 203 279 309 307 415 279"/>
+        <path d="M150 144V368M256 144V368M362 144V368"/>
+      </g>
+      <g stroke-width="18">
+        <path d="M97 158 203 130 309 158 415 130V354L309 382 203 354 97 382Z"/>
+        <path d="M203 130V354M309 158V382"/>
+      </g>
+    </g>
+    <g stroke-width="18">
+      <path d="M256 282C256 282 198 214 198 158a58 58 0 0 1 116 0C314 214 256 282 256 282Z"/>
+      <circle cx="256" cy="158" r="20"/>
+    </g>
+  </g>
+</svg>
