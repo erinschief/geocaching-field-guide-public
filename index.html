@@ -254,7 +254,7 @@ input[type=file]{font-size:14px;margin:6px 0;max-width:100%}
 select{font:inherit;font-size:16px;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);max-width:100%}
 .drawer{position:fixed;inset:0;z-index:50;pointer-events:none}.drawer.open{pointer-events:auto}
 .dback{position:absolute;inset:0;background:rgba(0,0,0,.42);opacity:0;transition:opacity .2s}.drawer.open .dback{opacity:1}
-.dpanel{position:absolute;left:0;top:0;bottom:0;width:min(86vw,360px);display:flex;flex-direction:column;background:var(--card);color:var(--text);padding:calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));overflow:auto;transform:translateX(-102%);transition:transform .22s;box-shadow:6px 0 30px rgba(0,0,0,.3)}.dsearch{margin:10px 0 8px}.dsearch-box{position:relative;display:flex;align-items:center}.dsearch-ico{position:absolute;left:11px;width:16px;height:16px;color:var(--muted);pointer-events:none}.dsearch input{width:100%;font:inherit;font-size:15px;padding:9px 12px 9px 34px;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--text);-webkit-appearance:none;appearance:none;transition:border-color .15s,box-shadow .15s}.dsearch input::placeholder{color:var(--muted)}.dsearch input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}.dfoot{margin-top:auto;padding-top:14px;border-top:1px solid var(--line)}
+.dpanel{position:absolute;left:0;top:0;bottom:0;width:min(86vw,360px);display:flex;flex-direction:column;background:var(--card);color:var(--text);padding:calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));overflow:auto;transform:translateX(-102%);transition:transform .22s;box-shadow:6px 0 30px rgba(0,0,0,.3)}.dsearch{margin:10px 0 8px}.dsearch-box{position:relative;display:flex;align-items:center}.dsearch-ico{position:absolute;left:11px;width:16px;height:16px;color:var(--muted);pointer-events:none}.dsearch input{width:100%;font:inherit;font-size:15px;padding:9px 12px 9px 34px;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--text);-webkit-appearance:none;appearance:none;transition:border-color .15s,box-shadow .15s}.dsearch input::placeholder{color:var(--muted)}.dsearch input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}.dfoot{margin-top:auto;padding-top:14px;border-top:1px solid var(--line)}.gh-prog{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0 4px}.gh-prog[hidden]{display:none}.gh-prog-bar{height:100%;width:0%;background:var(--accent);border-radius:99px;transition:width .15s ease}
 .drawer.open .dpanel{transform:none}
 .dhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:18px}
 .drawer h4{margin:14px 0 6px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
@@ -3112,8 +3112,8 @@ function backupBanner() {
   const cfg = ghConfig(), connected = !!(cfg.repo && cfg.token);
   const syncTs = cfg.lastSync ? (Date.parse(cfg.lastSync) || 0) : 0;
   const lastBackup = Math.max(UI.lastExport || 0, UI.lastTextExport || 0, syncTs);
-  const lastLabel = syncTs && syncTs >= Math.max(UI.lastExport || 0, UI.lastTextExport || 0)
-    ? `Last synced: ${new Date(syncTs).toLocaleString()}${cfg.lastSha ? ' · ' + cfg.lastSha.slice(0, 7) : ''}`
+  const lastLabel = connected && syncTs && syncTs >= Math.max(UI.lastExport || 0, UI.lastTextExport || 0)
+    ? ghLastStatusLine(cfg)
     : lastBackup ? `Last save: ${new Date(lastBackup).toLocaleString()}` : 'No save yet';
   if (connected) {
     return `<div class="dfoot" id="drawer-sync">
@@ -3122,7 +3122,8 @@ function backupBanner() {
         <button class="btn sm pri" data-act="gh-pull">Pull</button>
         <button class="btn sm pri" data-act="gh-push">Push</button>
       </div>
-      <div id="dgh-status" class="note" role="status" style="margin-bottom:0">${esc(lastLabel)}</div>
+      <div class="gh-prog" id="dgh-prog" hidden><div class="gh-prog-bar"></div></div>
+      <div id="dgh-status" class="note${syncTs ? ' okm' : ''}" role="status" style="margin-bottom:0">${esc(lastLabel)}</div>
     </div>`;
   }
   const hasCaches = Object.keys(DB.caches).length > 0;
@@ -3280,7 +3281,7 @@ CACHE DETAILS TO CONVERT (paste below this line)
 const GH_KEY = KEY + ':gh';
 let GH_BUSY = false;
 function ghConfig() {
-  const def = {repo: '', branch: 'main', path: 'geocache-field-save.json', token: '', lastSha: '', lastSync: '', mergeOnPull: false, mediaIndex: {}};
+  const def = {repo: '', branch: 'main', path: 'geocache-field-save.json', token: '', lastSha: '', lastSync: '', lastAction: '', mergeOnPull: false, mediaIndex: {}};
   try { return Object.assign(def, JSON.parse(localStorage.getItem(GH_KEY) || 'null') || {}); } catch (_) { return def; }
 }
 function ghSaveConfig(cfg) { try { localStorage.setItem(GH_KEY, JSON.stringify(cfg)); return true; } catch (_) { return false; } }
@@ -3334,11 +3335,46 @@ function ghContentURL(cfg, withRef, customPath) {
   const path = (customPath || cfg.path).trim().replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
   return `${ghRepoBase(cfg)}/contents/${path}${withRef ? '?ref=' + encodeURIComponent(cfg.branch.trim()) : ''}`;
 }
+function ghLastStatusLine(cfg) {
+  if (cfg.lastSync) {
+    const verb = cfg.lastAction === 'pushed' ? '✓ Save pushed' : cfg.lastAction === 'pulled' ? '✓ Save pulled' : '✓ Synced';
+    return `${verb} · ${new Date(cfg.lastSync).toLocaleString()}${cfg.lastSha ? ' · ' + cfg.lastSha.slice(0, 7) : ''}`;
+  }
+  return (cfg.repo && cfg.token) ? 'Connected — tap Pull or Push when ready.' : 'Not connected.';
+}
+function ghSetProgress(pct, msg) {
+  const show = typeof pct === 'number' && isFinite(pct);
+  const clamped = show ? Math.max(0, Math.min(100, Math.round(pct))) : 0;
+  for (const id of ['gh-prog', 'dgh-prog']) {
+    const wrap = document.getElementById(id);
+    if (!wrap) continue;
+    wrap.hidden = !show;
+    const bar = wrap.firstElementChild;
+    if (bar && show) bar.style.width = clamped + '%';
+  }
+  if (msg != null) ghSetStatus(show && !/%/.test(msg) ? `${msg} (${clamped}%)` : msg, 'note');
+}
 function ghSetStatus(msg, cls = 'note') {
   for (const id of ['gh-status', 'dgh-status']) {
     const el = document.getElementById(id);
     if (el) { el.className = cls; el.textContent = msg; }
   }
+}
+function ghSendJSON(method, url, headers, bodyObj, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url, true);
+    for (const [k, v] of Object.entries(headers || {})) xhr.setRequestHeader(k, v);
+    if (onProgress && xhr.upload) {
+      xhr.upload.onprogress = e => { if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total); };
+    }
+    xhr.onload = () => {
+      let data = null; try { data = xhr.responseText ? JSON.parse(xhr.responseText) : null; } catch (_) {}
+      resolve({ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data});
+    };
+    xhr.onerror = () => reject(Error('Network error talking to GitHub'));
+    xhr.send(JSON.stringify(bodyObj));
+  });
 }
 async function ghFetchMeta(cfg) {
   const res = await fetch(ghContentURL(cfg, true), {headers: ghHeaders(cfg.token)});
@@ -3368,10 +3404,11 @@ async function ghPull() {
   if (GH_BUSY) return;
   const cfg = ghConfig(), bad = ghValidate(cfg);
   if (bad) { ghSetStatus(bad, 'note warn'); return; }
-  GH_BUSY = true; ghSetStatus('Pulling save from GitHub…');
+  GH_BUSY = true; ghSetProgress(5, 'Checking remote save…');
   try {
     const meta = await ghFetchMeta(cfg);
-    if (!meta.exists) { ghSetStatus('No save file found at that path yet. Push once to create it.', 'note warn'); return; }
+    if (!meta.exists) { ghSetProgress(null); ghSetStatus('No save file found at that path yet. Push once to create it.', 'note warn'); return; }
+    ghSetProgress(20, 'Downloading save…');
     let b64 = meta.content;
     if (!b64 && meta.sha) {
       const blobRes = await fetch(`${ghRepoBase(cfg)}/git/blobs/${encodeURIComponent(meta.sha)}`, {headers: ghHeaders(cfg.token)});
@@ -3403,7 +3440,7 @@ async function ghPull() {
     }
     let downloaded = 0, failed = 0;
     if (toDownload.length) {
-      ghSetStatus(`Downloading ${toDownload.length} new/updated photo${toDownload.length === 1 ? '' : 's'}…`);
+      ghSetProgress(40, `Downloading ${toDownload.length} photo${toDownload.length === 1 ? '' : 's'}…`);
       await ghPool(toDownload, 4, async ([id, info]) => {
         try {
           let imgB64 = '';
@@ -3419,19 +3456,23 @@ async function ghPull() {
           await imgPut(id, base64ToBlob(imgB64, info.type || 'image/jpeg'));
           EMBEDDED_PENDING.delete(id);
           downloaded++;
-          ghSetStatus(`Downloaded ${downloaded}/${toDownload.length} photo${toDownload.length === 1 ? '' : 's'}…`);
+          ghSetProgress(40 + (downloaded / toDownload.length) * 58, `Downloading photos (${downloaded}/${toDownload.length})…`);
         } catch (_) { failed++; }
       });
+    } else {
+      ghSetProgress(95, 'Applying save…');
     }
-    cfg.lastSha = meta.sha; cfg.lastSync = new Date().toISOString();
+    cfg.lastSha = meta.sha; cfg.lastSync = new Date().toISOString(); cfg.lastAction = 'pulled';
     if (mediaEntries.length) cfg.mediaIndex = syncMedia;
     ghSaveConfig(cfg);
     render();
+    ghSetProgress(null);
     const pending = (DB.conflicts || []).filter(c => !c.resolved).length;
     const kb = (new TextEncoder().encode(text).length / 1024).toFixed(0);
-    const photoNote = mediaEntries.length ? ` · ${downloaded} photo${downloaded === 1 ? '' : 's'} downloaded, ${skipped} already on device${failed ? `, ${failed} failed` : ''}` : '';
-    ghSetStatus(`Pulled (${pullMode === 'replace' ? 'replaced local' : 'merged'}, ${kb} KB${photoNote}, ${meta.sha.slice(0, 7)})` + (pending ? ` · ${pending} conflict(s) to review below.` : ''), 'note okm');
+    const photoNote = mediaEntries.length ? `, ${downloaded} photo${downloaded === 1 ? '' : 's'} downloaded, ${skipped} already on device${failed ? `, ${failed} failed` : ''}` : '';
+    ghSetStatus(`✓ Save pulled (${pullMode === 'replace' ? 'replaced local' : 'merged'}, ${kb} KB${photoNote}) · ${meta.sha.slice(0, 7)}` + (pending ? ` · ${pending} conflict(s) to review below.` : ''), 'note okm');
   } catch (e) {
+    ghSetProgress(null);
     ghSetStatus('Pull failed: ' + e.message, 'note warn');
   } finally { GH_BUSY = false; }
 }
@@ -3439,15 +3480,17 @@ async function ghPush() {
   if (GH_BUSY) return;
   const cfg = ghConfig(), bad = ghValidate(cfg);
   if (bad) { ghSetStatus(bad, 'note warn'); return; }
-  GH_BUSY = true; ghSetStatus('Checking remote save…');
+  GH_BUSY = true; ghSetProgress(5, 'Checking remote save…');
   try {
     const meta = await ghFetchMeta(cfg);
     if (meta.exists && (!cfg.lastSha || meta.sha !== cfg.lastSha)) {
+      ghSetProgress(null);
       ghSetStatus(cfg.lastSha
         ? 'Remote save changed since your last pull/push. Pull from GitHub first before pushing.'
         : 'A save file already exists in this repository. Pull from GitHub first so you do not overwrite it.', 'note warn');
       return;
     }
+    ghSetProgress(10, 'Preparing save…');
     // Build lightweight text save (~500 KB) and upload only new/changed images under media/.
     const out = buildTextSave('all');
     const refs = imageReferences(out);
@@ -3483,31 +3526,25 @@ async function ghPush() {
       const baseTreeSha = (await commitRes.json()).tree?.sha;
       const treeEntries = [];
       let uploaded = 0;
-      ghSetStatus(`Uploading ${toUpload.length} new/updated photo${toUpload.length === 1 ? '' : 's'}…`);
+      ghSetProgress(15, `Uploading ${toUpload.length} photo${toUpload.length === 1 ? '' : 's'}…`);
       await ghPool(toUpload, 4, async item => {
         const b64 = await blobToBase64(item.blob);
-        const br = await fetch(`${ghRepoBase(cfg)}/git/blobs`, {
-          method: 'POST',
-          headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
-          body: JSON.stringify({content: b64, encoding: 'base64'})
-        });
-        if (!br.ok) { const err = await br.json().catch(() => ({})); throw Error(err.message || ('Image upload failed (HTTP ' + br.status + ')')); }
-        const blobSha = (await br.json()).sha;
+        const br = await ghSendJSON('POST', `${ghRepoBase(cfg)}/git/blobs`, {...ghHeaders(cfg.token), 'Content-Type': 'application/json'}, {content: b64, encoding: 'base64'});
+        if (!br.ok) throw Error(br.data?.message || ('Image upload failed (HTTP ' + br.status + ')'));
+        const blobSha = br.data?.sha;
         syncMedia[item.id] = {path: item.path, sha: blobSha, type: item.type, bytes: item.bytes, modified: item.modified};
         treeEntries.push({path: item.path, mode: '100644', type: 'blob', sha: blobSha});
         uploaded++;
-        ghSetStatus(`Uploaded ${uploaded}/${toUpload.length} photo${toUpload.length === 1 ? '' : 's'}…`);
+        ghSetProgress(15 + (uploaded / toUpload.length) * 60, `Uploading photos (${uploaded}/${toUpload.length})…`);
       });
       out.sync_media = syncMedia;
       const json = JSON.stringify(out, null, 2);
       if (cfg.token.trim() && json.includes(cfg.token.trim())) throw Error('Refusing to push: token detected in payload.');
-      const saveBlobRes = await fetch(`${ghRepoBase(cfg)}/git/blobs`, {
-        method: 'POST',
-        headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
-        body: JSON.stringify({content: utf8ToBase64(json), encoding: 'base64'})
-      });
+      ghSetProgress(78, 'Uploading save…');
+      const saveBlobRes = await ghSendJSON('POST', `${ghRepoBase(cfg)}/git/blobs`, {...ghHeaders(cfg.token), 'Content-Type': 'application/json'}, {content: utf8ToBase64(json), encoding: 'base64'}, f => ghSetProgress(78 + f * 14, 'Uploading save…'));
       if (!saveBlobRes.ok) throw Error('Could not upload save JSON (HTTP ' + saveBlobRes.status + ')');
-      newSaveSha = (await saveBlobRes.json()).sha;
+      newSaveSha = saveBlobRes.data?.sha;
+      ghSetProgress(94, 'Finalizing commit…');
       treeEntries.push({path: savePath, mode: '100644', type: 'blob', sha: newSaveSha});
       const treeRes = await fetch(`${ghRepoBase(cfg)}/git/trees`, {
         method: 'POST',
@@ -3530,42 +3567,39 @@ async function ghPush() {
       });
       if (!patchRes.ok) throw Error('Could not update branch ref (HTTP ' + patchRes.status + ')');
       const kb = (new TextEncoder().encode(json).length / 1024).toFixed(0);
-      cfg.lastSha = newSaveSha; cfg.mediaIndex = syncMedia; cfg.lastSync = new Date().toISOString(); ghSaveConfig(cfg);
+      cfg.lastSha = newSaveSha; cfg.mediaIndex = syncMedia; cfg.lastSync = new Date().toISOString(); cfg.lastAction = 'pushed'; ghSaveConfig(cfg);
       UI.lastExport = Date.now(); save(); render();
-      ghSetStatus(`Pushed ${kb} KB + ${toUpload.length} new/updated photo${toUpload.length === 1 ? '' : 's'} (${unchanged} unchanged) · ${newSaveSha.slice(0, 7)}`, 'note okm');
+      ghSetProgress(null);
+      ghSetStatus(`✓ Save pushed (${kb} KB, ${toUpload.length} new/updated photo${toUpload.length === 1 ? '' : 's'}, ${unchanged} unchanged) · ${newSaveSha.slice(0, 7)}`, 'note okm');
     } else {
       // Fast path (0 new/changed photos) or brand-new empty repo: upload only lightweight text save (plus any media via Contents API if repo had no branch yet).
+      let idx = 0;
       for (const item of toUpload) {
         const b64 = await blobToBase64(item.blob);
         const existing = remoteMedia.get(item.path);
-        const putImg = await fetch(ghContentURL(cfg, false, item.path), {
-          method: 'PUT',
-          headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
-          body: JSON.stringify({message: 'Add image ' + item.id, content: b64, branch: cfg.branch.trim(), ...(existing?.sha ? {sha: existing.sha} : {})})
-        });
+        const putImg = await ghSendJSON('PUT', ghContentURL(cfg, false, item.path), {...ghHeaders(cfg.token), 'Content-Type': 'application/json'}, {message: 'Add image ' + item.id, content: b64, branch: cfg.branch.trim(), ...(existing?.sha ? {sha: existing.sha} : {})});
         if (!putImg.ok) throw Error('Image upload failed (HTTP ' + putImg.status + ')');
-        const imgSha = (await putImg.json()).content?.sha || '';
+        const imgSha = putImg.data?.content?.sha || '';
         syncMedia[item.id] = {path: item.path, sha: imgSha, type: item.type, bytes: item.bytes, modified: item.modified};
+        idx++;
+        ghSetProgress(15 + (idx / toUpload.length) * 60, `Uploading photos (${idx}/${toUpload.length})…`);
       }
       out.sync_media = syncMedia;
       const json = JSON.stringify(out, null, 2);
       if (cfg.token.trim() && json.includes(cfg.token.trim())) throw Error('Refusing to push: token detected in payload.');
       const kb = (new TextEncoder().encode(json).length / 1024).toFixed(0);
-      ghSetStatus(`Pushing ${kb} KB to GitHub…`);
+      ghSetProgress(toUpload.length ? 80 : 20, `Uploading ${kb} KB…`);
       const body = {message: commitMsg, content: utf8ToBase64(json), branch: cfg.branch.trim(), ...(meta.exists && meta.sha ? {sha: meta.sha} : {})};
-      const res = await fetch(ghContentURL(cfg, false), {
-        method: 'PUT',
-        headers: {...ghHeaders(cfg.token), 'Content-Type': 'application/json'},
-        body: JSON.stringify(body)
-      });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw Error(err.message || ('GitHub returned HTTP ' + res.status)); }
-      const data = await res.json();
-      newSaveSha = data.content?.sha || '';
-      cfg.lastSha = newSaveSha; cfg.mediaIndex = syncMedia; cfg.lastSync = new Date().toISOString(); ghSaveConfig(cfg);
+      const res = await ghSendJSON('PUT', ghContentURL(cfg, false), {...ghHeaders(cfg.token), 'Content-Type': 'application/json'}, body, f => ghSetProgress((toUpload.length ? 80 : 20) + f * (toUpload.length ? 18 : 76), `Uploading ${kb} KB…`));
+      if (!res.ok) throw Error(res.data?.message || ('GitHub returned HTTP ' + res.status));
+      newSaveSha = res.data?.content?.sha || '';
+      cfg.lastSha = newSaveSha; cfg.mediaIndex = syncMedia; cfg.lastSync = new Date().toISOString(); cfg.lastAction = 'pushed'; ghSaveConfig(cfg);
       UI.lastExport = Date.now(); save(); render();
-      ghSetStatus(`Pushed ${kb} KB (${toUpload.length} new photo${toUpload.length === 1 ? '' : 's'}, ${unchanged} unchanged) · ${newSaveSha.slice(0, 7)}`, 'note okm');
+      ghSetProgress(null);
+      ghSetStatus(`✓ Save pushed (${kb} KB, ${toUpload.length} new photo${toUpload.length === 1 ? '' : 's'}, ${unchanged} unchanged) · ${newSaveSha.slice(0, 7)}`, 'note okm');
     }
   } catch (e) {
+    ghSetProgress(null);
     ghSetStatus('Push failed: ' + e.message, 'note warn');
   } finally { GH_BUSY = false; }
 }
@@ -3607,9 +3641,7 @@ async function ghDetectRepo(autoSave = false) {
 }
 function ghSyncHTML() {
   const cfg = ghConfig(), connected = !!(cfg.repo && cfg.token);
-  const statusText = cfg.lastSync
-    ? `Latest update: ${esc(new Date(cfg.lastSync).toLocaleString())}${cfg.lastSha ? ' · ' + esc(cfg.lastSha.slice(0, 7)) : ''}`
-    : (connected ? 'Connected — tap Pull or Push when ready.' : 'Not connected.');
+  const statusText = esc(ghLastStatusLine(cfg));
   const setupHelp = `<details style="margin-top:10px"><summary>How to set up private GitHub sync</summary>
     <ol class="note" style="padding-left:18px;line-height:1.5">
       <li>Create or pick a private GitHub repo (<a href="https://github.com/new" target="_blank" rel="noopener">new repo ↗</a>) — for example, <code>erinschief/geocaching-field-guide-private</code>.</li>
@@ -3639,13 +3671,15 @@ function ghSyncHTML() {
         <button class="btn pri" data-act="gh-push">Push to GitHub</button>
       </div>
       <label class="chk" style="margin-top:6px"><input type="checkbox" id="gh-merge-pull" ${cfg.mergeOnPull ? 'checked' : ''}> Merge with local save on pull (unchecked = replace local)</label>
-      <div id="gh-status" class="note" role="status">${statusText}</div>
+      <div class="gh-prog" id="gh-prog" hidden><div class="gh-prog-bar"></div></div>
+      <div id="gh-status" class="note${cfg.lastSync ? ' okm' : ''}" role="status">${statusText}</div>
       <details id="gh-settings" style="margin-top:6px"><summary>Connection settings &amp; setup instructions</summary>${form}</details>
     </div>`;
   }
   return `<div class="panel" id="gh-sync"><h3 style="margin-top:0">Private GitHub save sync (on-demand)</h3>
     <details id="gh-settings" open><summary>Connection settings &amp; setup instructions</summary>${form}</details>
-    <div id="gh-status" class="note" role="status">${statusText}</div>
+    <div class="gh-prog" id="gh-prog" hidden><div class="gh-prog-bar"></div></div>
+      <div id="gh-status" class="note${cfg.lastSync ? ' okm' : ''}" role="status">${statusText}</div>
   </div>`;
 }
 function renderData() {

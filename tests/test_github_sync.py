@@ -120,7 +120,7 @@ def main(browser, origin):
       save();
     }""")
     page.locator('#gh-sync [data-act="gh-push"]').click()
-    page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('Pushed') && document.getElementById('gh-status')?.textContent?.includes('1 new/updated photo')")
+    page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('✓ Save pushed') && document.getElementById('gh-status')?.textContent?.includes('1 new/updated photo')")
     assert 'media/img_sync.png' in repo['files'] and 'geocache-field-save.json' in repo['files']
     save_sha = repo['files']['geocache-field-save.json']
     pushed_text = base64.b64decode(repo['blobs'][save_sha]['b64']).decode('utf-8')
@@ -135,7 +135,7 @@ def main(browser, origin):
     blob_posts_before = sum(1 for m, u, _ in requests if m == 'POST' and u.endswith('/git/blobs'))
     page.evaluate("PR('GCONE').notes='Updated note only'; save();")
     page.locator('#gh-sync [data-act="gh-push"]').click()
-    page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('0 new photos, 1 unchanged')")
+    page.wait_for_function("document.getElementById('gh-status')?.textContent?.includes('✓ Save pushed') && document.getElementById('gh-status')?.textContent?.includes('0 new photos, 1 unchanged')")
     blob_posts_after = sum(1 for m, u, _ in requests if m == 'POST' and u.endswith('/git/blobs'))
     assert blob_posts_after == blob_posts_before, 'Text-only push must not re-upload unchanged images!'
 
@@ -185,7 +185,7 @@ def main(browser, origin):
     assert 'sync connected' in page.locator('#drawer-sync').inner_text().lower()
     assert page.locator('#drawer-sync [data-act="gh-push"]').count() == 1
     assert page.locator('#drawer-sync [data-act="gh-pull"]').count() == 1
-    assert 'Last synced:' in page.locator('#dgh-status').inner_text()
+    assert '✓ Save pulled' in page.locator('#dgh-status').inner_text() and page.locator('#dgh-prog').count() == 1 and page.locator('#gh-prog').count() == 1
     page.locator('#dsearch').fill('GCREMOTE')
     assert page.locator('#dsearch-results [data-act="drawer-open"][data-code="GCREMOTE"]').count() == 1
     page.locator('#dsearch').fill('From Laptop')
